@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { apiRequest } from "../../api";
 import { categories, freelancers, projects } from "../../data";
 import { PublicShell, useJobex } from "../../shared/ui";
 
@@ -31,7 +32,7 @@ function ProjectRow({ project }) {
       <div className="row-actions">
         <span><span className="muted small">Budget estimate</span><br />{project.budget}</span>
         <span className="row">
-          <Link to={`/projects/${project.id}`}>View project</Link>
+          <Link to={`/projects/${project.slug || project.id}`}>View project</Link>
           <button className="btn btn-secondary" type="button" style={{ height: 40 }} onClick={() => toggleSave("projects", project.id)}>{on ? "Saved" : "Save project"}</button>
         </span>
       </div>
@@ -208,8 +209,13 @@ export function Home() {
 
 export function Talent() {
   const { saved, toggleSave } = useJobex();
+  const [liveFreelancers, setLiveFreelancers] = useState(null);
+  useEffect(() => {
+    apiRequest("freelancers").then((result) => setLiveFreelancers(result.data)).catch(() => {});
+  }, []);
   const [query, setQuery] = useState("Shopify developer");
   const shortlisted = saved.people.includes("omar") || saved.people.length === 0;
+  const talentList = liveFreelancers || faces;
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -246,7 +252,7 @@ export function Talent() {
             <div><strong>18 professionals</strong><p className="small muted">Sort by: Best match</p></div>
             <button className="btn btn-secondary" type="button">Change sort</button>
           </div>
-          {faces.map((f) => {
+          {talentList.map((f) => {
             const picked = f.id === "omar" ? shortlisted : saved.people.includes(f.id);
             return (
               <article key={f.id} className="person-row">
@@ -356,7 +362,12 @@ export function Profile() {
 
 export function Projects() {
   const [q, setQ] = useState("");
-  const list = projects.filter((p) => !q || `${p.title} ${p.summary} ${p.category}`.toLowerCase().includes(q.toLowerCase()));
+  const [liveProjects, setLiveProjects] = useState(null);
+  useEffect(() => {
+    apiRequest("projects").then((result) => setLiveProjects(result.data)).catch(() => {});
+  }, []);
+  const projectList = liveProjects || projects;
+  const list = projectList.filter((p) => !q || `${p.title} ${p.summary} ${p.category}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -377,10 +388,10 @@ export function Projects() {
         </aside>
         <div className="stack">
           <div className="spread">
-            <div><strong>24 matching projects</strong><p className="small muted">Sort by: Most recent</p></div>
+            <div><strong>{list.length} matching projects</strong><p className="small muted">Sort by: Most recent</p></div>
             <button className="btn btn-secondary" type="button">Change sort</button>
           </div>
-          {(list.length ? list : projects).filter((p) => p.id !== "fintech-identity").map((p) => <ProjectRow key={p.id} project={p} />)}
+          {list.map((p) => <ProjectRow key={p.slug || p.id} project={p} />)}
           <Link to="/freelancer/saved">View saved projects</Link>
           <Pager />
         </div>
@@ -391,10 +402,15 @@ export function Projects() {
 
 export function ProjectDetail() {
   const { id } = useParams();
-  const p = projects.find((item) => item.id === id) || projects[0];
+  const [liveProject, setLiveProject] = useState(null);
+  useEffect(() => {
+    apiRequest("projects", { params: { slug: id } }).then((result) => setLiveProject(result.data[0] || null)).catch(() => {});
+  }, [id]);
+  const p = liveProject || projects.find((item) => item.id === id) || projects[0];
   const { saved, toggleSave } = useJobex();
-  const shopify = p.id === "shopify-redesign";
-  const related = projects.filter((item) => item.id !== p.id && item.id !== "fintech-identity").slice(0, 3);
+  const projectSlug = p.slug || p.id;
+  const shopify = projectSlug === "shopify-redesign";
+  const related = projects.filter((item) => item.id !== projectSlug && item.id !== "fintech-identity").slice(0, 3);
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -431,7 +447,7 @@ export function ProjectDetail() {
                 <span className="small muted">{categoryName(item.category)} · {item.status}</span>
                 <strong>{item.title}</strong>
                 <span className="muted">{item.summary}</span>
-                <div className="meta-row"><span>{item.budget}</span><Link to={`/projects/${item.id}`}>View project</Link></div>
+                <div className="meta-row"><span>{item.budget}</span><Link to={`/projects/${item.slug || item.id}`}>View project</Link></div>
               </article>
             ))}</div>
           </div>

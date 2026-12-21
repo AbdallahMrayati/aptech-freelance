@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { apiRequest } from "../../api";
 import { Logo } from "../../shared/ui";
 
 const NAV = [
@@ -173,9 +174,48 @@ const TIPS = [
 
 export function PostProject() {
   const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState({
+    title: "Shopify storefront redesign",
+    category: "web",
+    description: "Cedar & Co. needs a clearer product and collection browsing experience. Update our current Shopify theme and reduce friction at mobile checkout.",
+    skills: "Shopify · Liquid · Responsive development",
+    minBudget: "800",
+    maxBudget: "1200",
+    durationDays: "21"
+  });
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const nav = useNavigate();
   const tipTitle = step === 6 ? "What happens next" : "Make the brief easier to estimate";
   const tipKicker = step === 6 ? "Publication" : "Brief tip";
+  async function submitProject(e) {
+    e.preventDefault();
+    if (step < 6) {
+      setStep(step + 1);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const result = await apiRequest("projects", {
+        method: "POST",
+        body: {
+          title: draft.title,
+          category: draft.category,
+          description: draft.description,
+          skills: draft.skills,
+          minBudget: draft.minBudget,
+          maxBudget: draft.maxBudget,
+          durationDays: Number.parseInt(draft.durationDays, 10) || 21
+        }
+      });
+      nav(`/client/published?slug=${encodeURIComponent(result.slug)}`);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <ClientShell active="/client/projects">
       <div className="ws-head">
@@ -194,13 +234,13 @@ export function PostProject() {
         ))}
       </div>
       <div className="brief-layout">
-        <form className="panel" onSubmit={(e) => { e.preventDefault(); if (step === 6) nav("/client/published"); else setStep(step + 1); }}>
+        <form className="panel" onChange={(e) => setDraft((current) => ({ ...current, [e.target.name]: e.target.value }))} onSubmit={submitProject}>
           {step === 0 && <>
             <h2>Name and categorize your project</h2>
             <p className="lede">Choose a clear title and a category that fits the work.</p>
-            <label className="field"><span>Project title</span><input className="control" defaultValue="Shopify storefront redesign" /></label>
+            <label className="field"><span>Project title</span><input className="control" name="title" value={draft.title} required /></label>
             <label className="field"><span>Service category</span>
-              <select className="control" defaultValue="Web development"><option>Web development</option><option>Product design</option><option>Writing & translation</option></select>
+              <select className="control" name="category" value={draft.category}><option value="web">Web development</option><option value="design">Product design</option><option value="writing">Writing & translation</option></select>
             </label>
             <label className="field"><span>Subcategory</span>
               <select className="control" defaultValue="E-commerce development"><option>E-commerce development</option><option>Content sites</option><option>Web applications</option></select>
@@ -209,14 +249,14 @@ export function PostProject() {
           {step === 1 && <>
             <h2>Describe the work</h2>
             <p className="lede">Explain the problem, the expected outcome, and any constraints.</p>
-            <label className="field"><span>Project description</span><textarea className="control" defaultValue="Cedar & Co. needs a clearer product and collection browsing experience. Update our current Shopify theme and reduce friction at mobile checkout." /></label>
+            <label className="field"><span>Project description</span><textarea className="control" name="description" value={draft.description} required /></label>
             <label className="field"><span>Business goal</span><textarea className="control" defaultValue="Help shoppers find the right product and complete mobile checkout." /></label>
             <label className="field"><span>Existing materials</span><input className="control" defaultValue="Current Shopify theme, product catalog, and collection examples." /></label>
           </>}
           {step === 2 && <>
             <h2>Select the skills you need</h2>
             <p className="lede">Set requirements that freelancers can recognize in your brief.</p>
-            <label className="field"><span>Required skills</span><input className="control" defaultValue="Shopify · Liquid · Responsive development" /></label>
+            <label className="field"><span>Required skills</span><input className="control" name="skills" value={draft.skills} /></label>
             <label className="field"><span>Optional skills</span><input className="control" defaultValue="E-commerce UX · Checkout testing" /></label>
             <label className="field"><span>Add a skill</span><input className="control" placeholder="Search skills, e.g. Shopify theme development" /></label>
           </>}
@@ -234,15 +274,15 @@ export function PostProject() {
             <label className="field"><span>Pricing model</span>
               <select className="control" defaultValue="Fixed price"><option>Fixed price</option><option>Hourly</option></select>
             </label>
-            <label className="field"><span>Minimum budget (USD)</span><input className="control" defaultValue="$800" /></label>
-            <label className="field"><span>Maximum budget (USD)</span><input className="control" defaultValue="$1,200" /></label>
+            <label className="field"><span>Minimum budget (USD)</span><input className="control" name="minBudget" value={draft.minBudget} inputMode="decimal" required /></label>
+            <label className="field"><span>Maximum budget (USD)</span><input className="control" name="maxBudget" value={draft.maxBudget} inputMode="decimal" required /></label>
           </>}
           {step === 5 && <>
             <h2>Set timeline and experience level</h2>
             <p className="lede">Specify a realistic schedule and the experience needed to deliver.</p>
             <label className="field"><span>Desired start date</span><input className="control" defaultValue="Jun 8" /></label>
             <label className="field"><span>Project duration</span>
-              <select className="control" defaultValue="3 weeks"><option>3 weeks</option><option>1 month</option><option>Under 2 weeks</option></select>
+              <select className="control" name="durationDays" value={draft.durationDays}><option value="21">3 weeks</option><option value="30">1 month</option><option value="14">Under 2 weeks</option></select>
             </label>
             <label className="field"><span>Experience level</span>
               <select className="control" defaultValue="Intermediate or expert"><option>Intermediate or expert</option><option>Any level</option></select>
@@ -258,11 +298,12 @@ export function PostProject() {
             <ReviewRow label="Deliverables" text="Audit and collection structure; templates; checkout QA and guide." onEdit={() => setStep(3)} />
             <ReviewRow label="Budget and timing" text="$800–$1,200 fixed · Jun 8–29 · Intermediate or expert" onEdit={() => setStep(4)} />
           </>}
+          {error ? <p className="field-error" role="alert">{error}</p> : null}
           <div className="step-nav">
             <span className="hint">{step === 0 ? "Draft · Not published" : STEPS[step - 1]}</span>
             <span className="step-nav-end">
               {step > 0 ? <button className="btn btn-secondary" type="button" onClick={() => setStep(step - 1)}>Back</button> : <Link className="btn btn-secondary" to="/client/projects">Back to my projects</Link>}
-              <button className="btn btn-primary" type="submit">{step === 6 ? "Publish project" : "Continue"}</button>
+              <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? "Publishing…" : step === 6 ? "Publish project" : "Continue"}</button>
             </span>
           </div>
         </form>
@@ -293,6 +334,15 @@ function ReviewRow({ label, text, onEdit }) {
 }
 
 export function ProjectPublished() {
+  const [searchParams] = useSearchParams();
+  const slug = searchParams.get("slug") || "shopify-redesign";
+  const [project, setProject] = useState(null);
+  useEffect(() => {
+    apiRequest("projects", { params: { slug } }).then((result) => setProject(result.data[0] || null)).catch(() => {});
+  }, [slug]);
+  const title = project?.title || "Project published successfully";
+  const budget = project?.budget || "$800–$1,200";
+  const timing = project?.timing || "3 weeks";
   return (
     <ClientShell active="/client/projects">
       <div className="ws-head">
@@ -301,15 +351,15 @@ export function ProjectPublished() {
           <h1>Project published successfully</h1>
           <p className="lede">Your brief is live. You can start inviting freelancers or wait for proposals.</p>
         </div>
-        <Link className="btn btn-primary" to="/client/projects/shopify-redesign">Manage project</Link>
+        <Link className="btn btn-primary" to={`/client/projects/${slug}`}>Manage project</Link>
       </div>
       <div className="brief-layout">
         <article className="panel">
           <p className="ok pill-ok">Published</p>
-          <h2>Shopify storefront redesign</h2>
-          <p className="hint">Web development · Cedar & Co. · Fixed price: $800–$1,200 · 3 weeks</p>
+          <h2>{title}</h2>
+          <p className="hint">{project?.categoryName || "Web development"} · {project?.client || "Cedar & Co."} · {budget} · {timing}</p>
           <p>Freelancers can now find the brief and apply. You can edit the listing or close submissions from My projects.</p>
-          <Link className="btn btn-secondary" to="/projects/shopify-redesign">View public listing</Link>
+          <Link className="btn btn-secondary" to={`/projects/${slug}`}>View public listing</Link>
         </article>
         <article className="panel">
           <h2>What to do next</h2>

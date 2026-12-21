@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
+import { apiRequest, clearSession } from "../api";
 
 const JobexContext = createContext(null);
 
@@ -37,6 +38,13 @@ export function JobexProvider({ children }) {
   });
 
   useEffect(() => {
+    if (!localStorage.getItem("jobex-token")) return;
+    apiRequest("me").then(({ user: currentUser }) => setUser(currentUser)).catch(() => {
+      clearSession();
+      setUser(null);
+    });
+  }, []);
+  useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     localStorage.setItem("jobex-lang", lang);
@@ -50,7 +58,11 @@ export function JobexProvider({ children }) {
     toggleLang: () => setLang((v) => (v === "en" ? "ar" : "en")),
     user,
     signIn: (next) => setUser(next),
-    signOut: () => setUser(null),
+    signOut: () => {
+      void apiRequest("logout", { method: "POST" }).catch(() => {});
+      clearSession();
+      setUser(null);
+    },
     saved,
     toggleSave: (kind, id) => setSaved((prev) => {
       const list = prev[kind].includes(id) ? prev[kind].filter((x) => x !== id) : [...prev[kind], id];

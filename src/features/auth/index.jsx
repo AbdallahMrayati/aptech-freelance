@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { apiRequest, saveSession } from "../../api";
 import { Logo, useJobex } from "../../shared/ui";
 
 const STEPS = [
@@ -64,19 +65,24 @@ export function SignIn() {
   const nav = useNavigate();
   const { signIn } = useJobex();
   const [error, setError] = useState("");
-  function submit(e) {
+  const [busy, setBusy] = useState(false);
+  async function submit(e) {
     e.preventDefault();
     const data = new FormData(e.target);
     const email = String(data.get("email") || "");
     const password = String(data.get("password") || "");
-    if (!email.includes("@") || password.length < 6) {
-      setError("Enter a valid email and password.");
-      return;
+    setError("");
+    setBusy(true);
+    try {
+      const session = await apiRequest("login", { method: "POST", body: { email, password } });
+      const user = saveSession(session);
+      signIn(user);
+      nav(user.role === "freelancer" ? "/freelancer" : "/client");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
     }
-    const role = email.includes("free") ? "freelancer" : "client";
-    const name = email.startsWith("samira") ? "Samira Saleh" : email.startsWith("omar") ? "Omar Nasser" : email.split("@")[0];
-    signIn({ name, email, role });
-    nav(role === "freelancer" ? "/freelancer" : "/client");
   }
   return (
     <Gate action={<HeaderButton to="/create-account">Create an account</HeaderButton>}>
@@ -89,14 +95,14 @@ export function SignIn() {
           <p className="eyebrow">Account access</p>
           <h1>Sign in to JOBEX</h1>
           <p className="lede">Pick up where you left off in your workspace.</p>
-          <label className="field"><span>Email address</span><input className="control" name="email" type="email" defaultValue="samira@cedar.example" /></label>
-          <label className="field"><span>Password</span><input className="control" name="password" type="password" defaultValue="cedaraccess" /></label>
+          <label className="field"><span>Email address</span><input className="control" name="email" type="email" defaultValue="samira@cedar.example" required /></label>
+          <label className="field"><span>Password</span><input className="control" name="password" type="password" defaultValue="JobexDemo2026!" required /></label>
           <div className="check-row">
             <label className="check"><input type="checkbox" name="remember" /> Remember me</label>
             <Link to="/forgot-password">Forgot password?</Link>
           </div>
           {error ? <p className="field-error">{error}</p> : null}
-          <button className="btn btn-primary btn-block" type="submit">Sign in</button>
+          <button className="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
           <p className="fine">New to JOBEX? <Link to="/create-account">Create an account</Link></p>
         </form>
       </div>
@@ -106,18 +112,33 @@ export function SignIn() {
 
 export function CreateAccount() {
   const nav = useNavigate();
+  const { signIn } = useJobex();
   const [role, setRole] = useState("client");
-  function submit(e) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e) {
     e.preventDefault();
     const data = new FormData(e.target);
-    sessionStorage.setItem("jobex-role", role);
-    sessionStorage.setItem("jobex-account", JSON.stringify({
-      first: data.get("first"),
-      last: data.get("last"),
-      email: data.get("email"),
-      role
-    }));
-    nav("/verify-email");
+    setError("");
+    setBusy(true);
+    try {
+      const session = await apiRequest("register", {
+        method: "POST",
+        body: {
+          name: `${data.get("first")} ${data.get("last")}`.trim(),
+          email: data.get("email"),
+          password: data.get("password"),
+          role
+        }
+      });
+      const user = saveSession(session);
+      signIn(user);
+      nav(user.role === "freelancer" ? "/onboarding/freelancer/1" : "/onboarding/client");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <Gate action={<HeaderButton to="/sign-in">Sign in</HeaderButton>}>
@@ -148,7 +169,8 @@ export function CreateAccount() {
           <label className="field"><span>Password</span><input className="control" name="password" type="password" minLength={12} placeholder="Create a password" required /></label>
           <p className="hint">Use at least 12 characters.</p>
           <label className="check"><input type="checkbox" required /> I agree to the <Link to="/terms">Terms of Service</Link> and <Link to="/privacy">Privacy Policy</Link>.</label>
-          <button className="btn btn-primary btn-block" type="submit">Create account</button>
+          {error ? <p className="field-error">{error}</p> : null}
+          <button className="btn btn-primary btn-block" type="submit" disabled={busy}>{busy ? "Creating account…" : "Create account"}</button>
           <p className="fine">Already registered? <Link to="/sign-in">Sign in</Link></p>
         </form>
       </div>
@@ -253,11 +275,8 @@ export function Reset() {
 
 export function ClientOnboarding() {
   const nav = useNavigate();
-  const { signIn } = useJobex();
   function submit(e) {
     e.preventDefault();
-    const data = new FormData(e.target);
-    signIn({ name: String(data.get("name") || "Samira Saleh"), email: "samira@cedar.example", role: "client" });
     nav("/welcome");
   }
   return (
@@ -345,11 +364,9 @@ export function FreelancerOnboarding() {
   const { step = "1" } = useParams();
   const index = Math.min(8, Math.max(1, Number(step) || 1));
   const nav = useNavigate();
-  const { signIn } = useJobex();
   const next = index === 8 ? "/welcome" : `/onboarding/freelancer/${index + 1}`;
   function submit(e) {
     e.preventDefault();
-    if (index === 8) signIn({ name: "Omar Nasser", email: "omar@studio.example", role: "freelancer" });
     nav(next);
   }
   return (
@@ -519,7 +536,7 @@ export function FreelancerOnboarding() {
 }
 
 export function Welcome() {
-  const { signIn } = useJobex();
+  const { user } = useJobex();
   return (
     <Gate action={<HeaderButton to="/help">Help center</HeaderButton>}>
       <section className="sheet center-sheet welcome-sheet">
@@ -531,12 +548,12 @@ export function Welcome() {
           <article className="note">
             <h2>For clients</h2>
             <p>Your Cedar & Co. profile is ready. Post your first brief or shortlist Shopify talent.</p>
-            <Link className="btn btn-primary" to="/client" onClick={() => signIn({ name: "Samira Saleh", email: "samira@cedar.example", role: "client" })}>Open client dashboard</Link>
+            {user?.role === "client" ? <Link className="btn btn-primary" to="/client">Open client dashboard</Link> : null}
           </article>
           <article className="note">
             <h2>For freelancers</h2>
             <p>Your profile is complete. Browse projects that match your skills and availability.</p>
-            <Link className="btn btn-primary" to="/freelancer" onClick={() => signIn({ name: "Omar Nasser", email: "omar@studio.example", role: "freelancer" })}>Open freelancer dashboard</Link>
+            {user?.role === "freelancer" ? <Link className="btn btn-primary" to="/freelancer">Open freelancer dashboard</Link> : null}
           </article>
         </div>
       </section>
