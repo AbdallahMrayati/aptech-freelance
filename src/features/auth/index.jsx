@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { apiRequest, saveSession } from "../../api";
 import { Logo, useJobex } from "../../shared/ui";
 
@@ -63,6 +63,7 @@ function HeaderButton({ to, children }) {
 
 export function SignIn() {
   const nav = useNavigate();
+  const location = useLocation();
   const { signIn } = useJobex();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,7 +78,18 @@ export function SignIn() {
       const session = await apiRequest("login", { method: "POST", body: { email, password } });
       const user = saveSession(session);
       signIn(user);
-      nav(user.role === "freelancer" ? "/freelancer" : "/client");
+      const fallback = user.role === "freelancer" ? "/freelancer" : "/client";
+      const requested = location.state?.from;
+      const allowed = typeof requested === "string" && (
+        requested.startsWith("/settings") ||
+        requested.startsWith("/work/") ||
+        requested.startsWith("/notifications") ||
+        requested.startsWith("/resolution") ||
+        requested.startsWith("/support") ||
+        (user.role === "client" && requested.startsWith("/client")) ||
+        (user.role === "freelancer" && requested.startsWith("/freelancer"))
+      );
+      nav(allowed ? requested : fallback);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
