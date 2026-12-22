@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Logo } from "../../shared/ui";
+import { apiRequest } from "../../api";
+import { Logo, useJobex } from "../../shared/ui";
 
 const NAV = [
   ["/settings", "Account"],
@@ -11,17 +13,24 @@ const NAV = [
   ["/settings/privacy", "Privacy"]
 ];
 
-export function SettingsShell({ children, active, who = "samira" }) {
-  const person = who === "omar" ? "Omar Nasser" : "Samira Saleh";
-  const back = who === "omar" ? "/freelancer" : "/client";
+export function SettingsShell({ children, active }) {
+  const { user, signOut } = useJobex();
+  const [workspaceSlug, setWorkspaceSlug] = useState("");
+  useEffect(() => {
+    if (!user) return;
+    apiRequest("contracts").then(({ data }) => setWorkspaceSlug(data[0]?.projectSlug || "")).catch(() => setWorkspaceSlug(""));
+  }, [user]);
+  const person = user?.name || "Account";
+  const back = user?.role === "freelancer" ? "/freelancer" : "/client";
   return (
     <div className="ws">
       <header className="ws-bar">
         <div className="ws-brand"><Logo /><span>Account & settings</span></div>
         <div className="ws-tools">
-          <Link to="/work/shopify-redesign/messages">Messages</Link>
+          <Link to={workspaceSlug ? `/work/${workspaceSlug}/messages` : back}>Messages</Link>
           <Link to="/notifications">Notifications</Link>
           <span className="who"><i className="who-icon" />{person}</span>
+          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
         </div>
       </header>
       <aside className="ws-side set-side">
@@ -32,6 +41,7 @@ export function SettingsShell({ children, active, who = "samira" }) {
           ))}
         </nav>
         <Link className="back-link" to={back}>← Back to workspace</Link>
+        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>
@@ -50,38 +60,85 @@ function Head({ kicker, title, lede }) {
   );
 }
 
+function useAccountRecord(type, initialValue) {
+  const [value, setValue] = useState(initialValue);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    apiRequest("records", { params: { type } })
+      .then(({ data }) => {
+        const saved = data.find((record) => record.recordKey === "settings");
+        if (saved) setValue((current) => ({ ...current, ...saved.payload }));
+      })
+      .catch((requestError) => setError(requestError.message));
+  }, [type]);
+  async function save(nextValue = value) {
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest("records", { method: "POST", params: { type }, body: { key: "settings", payload: nextValue } });
+      setValue(nextValue);
+      return true;
+    } catch (requestError) {
+      setError(requestError.message);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+  return { value, setValue, save, saving, error };
+}
+
 export function AccountSettings() {
+  const [profile, setProfile] = useState({ name: "", email: "", company: "", mobile: "" });
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const regional = useAccountRecord("regional_preferences", { language: "English", currency: "USD — US dollar", region: "Jordan", timeZone: "Asia/Amman (UTC+03:00)", dateFormat: "DD MMM YYYY" });
+  const [preferencesMessage, setPreferencesMessage] = useState("");
+  useEffect(() => { apiRequest("profile").then(({ data }) => setProfile((current) => ({ ...current, ...data }))).catch((requestError) => setError(requestError.message)); }, []);
+  async function saveRegionalPreferences() { setPreferencesMessage(await regional.save() ? "Preferences saved." : ""); }
+  async function saveAccount(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = `${form.get("firstName")} ${form.get("lastName")}`.trim();
+    try {
+      await apiRequest("profile", { method: "POST", body: { name, company: form.get("company"), mobile: form.get("mobile") } });
+      setProfile((current) => ({ ...current, name, company: form.get("company"), mobile: form.get("mobile") }));
+      setMessage("Account details saved."); setError("");
+    } catch (requestError) { setMessage(""); setError(requestError.message); }
+  }
   return (
     <SettingsShell active="/settings">
       <Head kicker="Account & settings" title="Account settings" lede="Manage your personal details, contact information, and display preferences." />
       <div className="brief-layout">
         <div className="stack">
-          <article className="panel">
+          <form className="panel" key={profile.email || "account-loading"} onSubmit={saveAccount}>
             <h2>Personal information</h2>
             <p className="hint">Use the name you want clients and freelancers to see.</p>
             <div className="pair">
-              <label className="field"><span>First name</span><input className="control" defaultValue="Samira" /></label>
-              <label className="field"><span>Last name</span><input className="control" defaultValue="Saleh" /></label>
+              <label className="field"><span>First name</span><input className="control" name="firstName" defaultValue={profile.name.split(" ")[0] || ""} required /></label>
+              <label className="field"><span>Last name</span><input className="control" name="lastName" defaultValue={profile.name.split(" ").slice(1).join(" ")} /></label>
             </div>
-            <label className="field"><span>Company</span><input className="control" defaultValue="Cedar & Co." /></label>
-          </article>
-          <article className="panel">
+            <label className="field"><span>Company</span><input className="control" name="company" defaultValue={profile.company || ""} /></label>
             <h2>Contact details</h2>
             <p className="hint">JOBEX uses this information for account and project updates.</p>
-            <label className="field"><span>Email address</span><input className="control" defaultValue="samira@cedar.example" /></label>
-            <span className="tag ok">Verified</span>
-            <label className="field"><span>Phone number</span><input className="control" placeholder="Add a phone number" /></label>
-            <div className="step-nav-end"><button className="btn btn-primary" type="button">Save account changes</button><button className="btn btn-night" type="button">Cancel</button></div>
-          </article>
+            <label className="field"><span>Email address</span><input className="control" type="email" value={profile.email || ""} readOnly /></label>
+            <label className="field"><span>Phone number</span><input className="control" name="mobile" defaultValue={profile.mobile || ""} placeholder="Add a phone number" /></label>
+            {error ? <p className="field-error" role="alert">{error}</p> : null}
+            {message ? <p className="ok-line" role="status">{message}</p> : null}
+            <div className="step-nav-end"><button className="btn btn-primary" type="submit">Save account changes</button></div>
+          </form>
         </div>
         <div className="brief-side">
           <article className="panel">
             <h2>Preferences</h2>
             <p className="hint">These settings apply across your workspace.</p>
-            <label className="field"><span>Display language</span><select className="control" defaultValue="English"><option>English</option><option>العربية</option></select></label>
+            <label className="field"><span>Display language</span><select className="control" value={regional.value.language} onChange={(event) => regional.setValue({ ...regional.value, language: event.target.value })}><option>English</option><option>العربية</option></select></label>
             <p className="hint">Also available: العربية</p>
-            <label className="field"><span>Time zone</span><select className="control" defaultValue="(UTC+03:00) Amman"><option>(UTC+03:00) Amman</option></select></label>
-            <label className="field"><span>Preferred currency</span><select className="control" defaultValue="USD — US dollar"><option>USD — US dollar</option></select></label>
+            <label className="field"><span>Time zone</span><select className="control" value={regional.value.timeZone === "Asia/Amman (UTC+03:00)" ? "(UTC+03:00) Amman" : regional.value.timeZone} onChange={(event) => regional.setValue({ ...regional.value, timeZone: "Asia/Amman (UTC+03:00)" })}><option>(UTC+03:00) Amman</option></select></label>
+            <label className="field"><span>Preferred currency</span><select className="control" value={regional.value.currency} onChange={(event) => regional.setValue({ ...regional.value, currency: event.target.value })}><option>USD — US dollar</option></select></label>
+            {regional.error ? <p className="field-error" role="alert">{regional.error}</p> : null}{preferencesMessage ? <p className="ok-line" role="status">{preferencesMessage}</p> : null}
+            <button className="btn btn-night" type="button" disabled={regional.saving} onClick={saveRegionalPreferences}>{regional.saving ? "Saving…" : "Save preferences"}</button>
           </article>
           <article className="panel">
             <p className="eyebrow">Contact privacy</p>
@@ -94,24 +151,31 @@ export function AccountSettings() {
 }
 
 export function PublicProfileSettings() {
+  const { user } = useJobex();
+  const { value, setValue, save, saving, error } = useAccountRecord("profile_preferences", { visibility: "public", availabilityBadge: true, invitations: true });
+  const [profile, setProfile] = useState({});
+  const [notice, setNotice] = useState("");
+  useEffect(() => { apiRequest("profile").then(({ data }) => setProfile(data || {})).catch(() => setProfile({})); }, []);
+  async function savePreferences() { setNotice(await save() ? "Profile preferences saved." : ""); }
   return (
-    <SettingsShell active="/settings/profile" who="omar">
-      <Head kicker="Account / Profile" title="Public profile settings" lede="Choose what clients and visitors can see and how you appear in marketplace search." />
+    <SettingsShell active="/settings/profile">
+      <Head kicker="Account / Profile" title="Public profile preferences" lede="Save your visibility preferences. Search visibility enforcement is not available in the current API." />
       <div className="brief-layout">
         <article className="panel">
           <h2>Profile visibility</h2>
-          <p className="hint">Choose where the profile for Omar Nasser is discoverable.</p>
-          <label className="field"><span>Public profile visibility</span><select className="control" defaultValue="Public — visible in JOBEX search"><option>Public — visible in JOBEX search</option><option>Hidden</option></select></label>
-          <div className="spread"><div><strong>Availability badge</strong><p className="hint">Show your availability next to your rate and title.</p></div><label className="switch">On<input type="checkbox" defaultChecked /></label></div>
-          <div className="spread"><div><strong>Professional preferences</strong><p className="hint">Allow relevant brief invitations based on Shopify and e-commerce skills.</p></div><label className="switch">On<input type="checkbox" defaultChecked /></label></div>
-          <button className="btn btn-primary" type="button">Save profile settings</button>
+          <p className="hint">Choose where the profile for {profile.name || user?.name || "your account"} is discoverable.</p>
+          <label className="field"><span>Public profile visibility</span><select className="control" value={value.visibility} onChange={(event) => setValue({ ...value, visibility: event.target.value })}><option value="public">Public — visible in JOBEX search</option><option value="hidden">Hidden</option></select></label>
+          <div className="spread"><div><strong>Availability badge</strong><p className="hint">Show your availability next to your rate and title.</p></div><label className="switch">{value.availabilityBadge ? "On" : "Off"}<input type="checkbox" checked={value.availabilityBadge} onChange={(event) => setValue({ ...value, availabilityBadge: event.target.checked })} /></label></div>
+          <div className="spread"><div><strong>Professional preferences</strong><p className="hint">Allow relevant brief invitations based on your saved skills.</p></div><label className="switch">{value.invitations ? "On" : "Off"}<input type="checkbox" checked={value.invitations} onChange={(event) => setValue({ ...value, invitations: event.target.checked })} /></label></div>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <button className="btn btn-primary" type="button" disabled={saving} onClick={savePreferences}>{saving ? "Saving…" : "Save profile settings"}</button>
         </article>
         <article className="panel">
           <h2>Public preview</h2>
-          <strong>Omar Nasser</strong>
-          <p>Full-stack developer · $70/hr · 4.9 (34 reviews)</p>
-          <p className="hint">Shopify · Liquid · React · Available Jun 8</p>
-          <Link className="btn btn-night" to="/talent/omar">Preview public profile</Link>
+          <strong>{profile.name || user?.name || "Your profile"}</strong>
+          <p>{profile.title || profile.company || user?.role}{profile.rate ? ` · $${profile.rate}/hr` : ""}</p>
+          <p className="hint">{(profile.skills || []).join(" · ") || profile.description || "Profile details load from your account."}</p>
+          <Link className="btn btn-night" to={profile.slug ? `/talent/${profile.slug}` : "/settings"}>Preview public profile</Link>
         </article>
       </div>
     </SettingsShell>
@@ -119,27 +183,48 @@ export function PublicProfileSettings() {
 }
 
 export function SecuritySettings() {
+  const { signIn, signOut } = useJobex();
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const currentPassword = String(form.get("currentPassword") || "");
+    const newPassword = String(form.get("newPassword") || "");
+    const confirmPassword = String(form.get("confirmPassword") || "");
+    if (newPassword !== confirmPassword) { setError("The new passwords do not match."); return; }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const session = await apiRequest("password", { method: "POST", body: { currentPassword, newPassword } });
+      localStorage.setItem("jobex-token", session.token);
+      localStorage.setItem("jobex-user", JSON.stringify(session.user));
+      signIn(session.user);
+      setNotice("Password updated.");
+      event.currentTarget.reset();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <SettingsShell active="/settings/security">
       <Head kicker="Account & settings" title="Security settings" lede="Update your password, manage sign-ins, and add a second layer of protection." />
       <div className="brief-layout">
         <div className="stack">
-          <article className="panel">
+          <form className="panel" onSubmit={submit}>
             <h2>Change password</h2>
             <p className="hint">Choose a unique password with at least 12 characters.</p>
-            <label className="field"><span>Current password</span><input className="control" type="password" defaultValue="password1234" /></label>
+            <label className="field"><span>Current password</span><input className="control" name="currentPassword" type="password" autoComplete="current-password" required /></label>
             <div className="pair">
-              <label className="field"><span>New password</span><input className="control" type="password" placeholder="Enter a new password" /></label>
-              <label className="field"><span>Confirm new password</span><input className="control" type="password" placeholder="Re-enter password" /></label>
+              <label className="field"><span>New password</span><input className="control" name="newPassword" type="password" autoComplete="new-password" minLength={12} placeholder="Enter a new password" required /></label>
+              <label className="field"><span>Confirm new password</span><input className="control" name="confirmPassword" type="password" autoComplete="new-password" minLength={12} placeholder="Re-enter password" required /></label>
             </div>
-            <Link className="btn btn-primary" to="/settings/password">Update password</Link>
-          </article>
+            {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+            <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Update password"}</button>
+          </form>
           <article className="panel">
             <h2>Active sessions</h2>
-            <p className="hint">Sign out of any device you no longer use.</p>
-            <div className="mile spread"><div><strong>Chrome on macOS</strong><p className="hint">Amman, Jordan · Active now</p></div><span className="tag ok">Current session</span></div>
-            <div className="mile spread"><div><strong>Safari on iPhone</strong><p className="hint">Amman, Jordan · Last active Jun 13</p></div><button className="text-amber" type="button">Sign out</button></div>
-            <button className="btn btn-night" type="button">Sign out all other sessions</button>
+            <p className="hint">Sign out of this device when you finish using JOBEX.</p>
+            <button className="btn btn-night" type="button" onClick={signOut}>Sign out of this session</button>
           </article>
         </div>
         <div className="brief-side">
@@ -162,19 +247,40 @@ export function SecuritySettings() {
 }
 
 export function ChangePassword() {
+  const { signIn } = useJobex();
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const currentPassword = String(form.get("currentPassword") || "");
+    const newPassword = String(form.get("newPassword") || "");
+    const confirmPassword = String(form.get("confirmPassword") || "");
+    if (newPassword !== confirmPassword) { setError("The new passwords do not match."); return; }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const session = await apiRequest("password", { method: "POST", body: { currentPassword, newPassword } });
+      localStorage.setItem("jobex-token", session.token);
+      localStorage.setItem("jobex-user", JSON.stringify(session.user));
+      signIn(session.user);
+      setNotice("Password updated.");
+      event.currentTarget.reset();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <SettingsShell active="/settings/security">
       <Head kicker="Security / Password" title="Change password" lede="Update the password you use to sign in to JOBEX." />
       <div className="brief-layout">
-        <article className="panel">
+        <form className="panel" onSubmit={submit}>
           <h2>Update password</h2>
-          <label className="field"><span>Current password</span><input className="control" type="password" defaultValue="password1234" /></label>
-          <label className="field"><span>New password</span><input className="control" type="password" defaultValue="password12345" /></label>
-          <p className="ok-line">At least 12 characters</p>
-          <label className="field"><span>Confirm new password</span><input className="control" type="password" defaultValue="password12345" /></label>
-          <p className="ok-line">Passwords match</p>
-          <div className="step-nav-end"><button className="btn btn-primary" type="button">Save new password</button><Link className="btn btn-night" to="/settings/security">Cancel</Link></div>
-        </article>
+          <label className="field"><span>Current password</span><input className="control" name="currentPassword" type="password" autoComplete="current-password" required /></label>
+          <label className="field"><span>New password</span><input className="control" name="newPassword" type="password" autoComplete="new-password" minLength={12} required /></label>
+          <label className="field"><span>Confirm new password</span><input className="control" name="confirmPassword" type="password" autoComplete="new-password" minLength={12} required /></label>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <div className="step-nav-end"><button className="btn btn-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save password"}</button><Link className="btn btn-night" to="/settings/security">Cancel</Link></div>
+        </form>
         <div className="brief-side">
           <article className="panel">
             <p className="eyebrow">After a successful update</p>
@@ -198,24 +304,21 @@ export function TwoFactor() {
       <div className="brief-layout">
         <article className="panel">
           <h2>Set up an authenticator app</h2>
-          <strong>01 Add a JOBEX account</strong>
-          <p>In your authenticator, scan the setup code or enter the setup key manually.</p>
+          <strong>Two-factor setup is not available</strong>
+          <p>The backend does not currently support secret generation, code verification, or recovery codes. No setup code has been generated.</p>
           <div className="qr-box">
             <p className="eyebrow">Authenticator setup code</p>
             <p>[QR code placeholder — setup only]</p>
           </div>
-          <button className="btn btn-night" type="button">Enter setup key instead</button>
-          <strong>02 Enter the current code</strong>
-          <p>Use the one-time code shown in your authenticator app.</p>
-          <p className="hint">Six-digit verification code</p>
-          <div className="otp">{[0, 0, 0, 0, 0, 0].map((n, i) => <input key={i} className="control" defaultValue={n} maxLength={1} />)}</div>
-          <button className="btn btn-primary" type="button">Verify & turn on 2FA</button>
+          <button className="btn btn-night" type="button" disabled>Enter setup key unavailable</button>
+          <p className="hint">Verification cannot be completed until secure 2FA endpoints are implemented.</p>
+          <button className="btn btn-primary" type="button" disabled>Turn on 2FA unavailable</button>
         </article>
         <div className="brief-side">
           <article className="panel">
-            <h2>03 Save recovery codes</h2>
-            <p>Store one-time recovery codes somewhere you can access if you lose your device. Codes appear after verification.</p>
-            <button className="btn btn-night" type="button">Recovery options</button>
+            <h2>Recovery codes unavailable</h2>
+            <p>No recovery codes are created or stored by the current application.</p>
+            <button className="btn btn-night" type="button" disabled>Recovery options unavailable</button>
           </article>
           <article className="panel">
             <p className="eyebrow">Current status</p>
@@ -233,16 +336,16 @@ export function IdentityVerification() {
       <Head kicker="Security / Verification" title="Identity verification" lede="Verify your identity to help keep the marketplace safe." />
       <div className="brief-layout">
         <article className="panel">
-          <h2>Upload an identity document</h2>
-          <p>Use an unexpired, readable government-issued ID. Don’t include documents in project messages.</p>
+          <h2>Identity verification unavailable</h2>
+          <p>Secure document storage and verification review are not configured. Do not submit identity documents through this app.</p>
           <label className="field"><span>Issuing country</span><select className="control" defaultValue="Jordan"><option>Jordan</option></select></label>
           <label className="field"><span>Document type</span><select className="control" defaultValue="Passport"><option>Passport</option><option>National ID</option></select></label>
           <div className="qr-box">
             <p className="eyebrow">Document upload</p>
             <p>Drag a document here, or choose a file. JPG, PNG, or PDF · up to 10 MB.</p>
-            <button className="btn btn-night" type="button">Choose file</button>
+            <button className="btn btn-night" type="button" disabled>Upload unavailable</button>
           </div>
-          <button className="btn btn-primary" type="button">Submit for verification</button>
+          <button className="btn btn-primary" type="button" disabled>Submit unavailable</button>
         </article>
         <div className="brief-side">
           <article className="panel">
@@ -270,6 +373,13 @@ const CHANNELS = [
 ];
 
 export function NotificationPreferences() {
+  const defaultValue = { channels: Object.fromEntries(CHANNELS.map(([title, , email, inbox]) => [title, { email, inbox }])), digest: "Daily summary", paused: false };
+  const { value, setValue, save, saving, error } = useAccountRecord("notification_preferences", defaultValue);
+  const [notice, setNotice] = useState("");
+  async function savePreferences(nextValue = value) { setNotice(await save(nextValue) ? "Preferences saved. Email and inbox delivery rules are not yet enforced." : ""); }
+  function setChannel(title, field, checked) {
+    setValue((current) => ({ ...current, channels: { ...current.channels, [title]: { ...current.channels?.[title], [field]: checked } } }));
+  }
   return (
     <SettingsShell active="/settings/notifications">
       <Head kicker="Account & settings" title="Notification preferences" lede="Choose what JOBEX sends you by email and what appears in your notification inbox." />
@@ -281,23 +391,24 @@ export function NotificationPreferences() {
           {CHANNELS.map(([title, hint, email, inbox, fixed]) => (
             <div className="chan" key={title}>
               <div><strong>{title}</strong><p className="hint">{hint}</p></div>
-              <label className="switch">{fixed ? "On · fixed" : email ? "On" : "Off"}<input type="checkbox" defaultChecked={email} disabled={fixed} /></label>
-              <label className="switch">{fixed ? "On · fixed" : inbox ? "On" : "Off"}<input type="checkbox" defaultChecked={inbox} disabled={fixed} /></label>
+              <label className="switch">{fixed ? "On · fixed" : value.channels?.[title]?.email ? "On" : "Off"}<input type="checkbox" checked={fixed || Boolean(value.channels?.[title]?.email)} onChange={(event) => setChannel(title, "email", event.target.checked)} disabled={fixed} /></label>
+              <label className="switch">{fixed ? "On · fixed" : value.channels?.[title]?.inbox ? "On" : "Off"}<input type="checkbox" checked={fixed || Boolean(value.channels?.[title]?.inbox)} onChange={(event) => setChannel(title, "inbox", event.target.checked)} disabled={fixed} /></label>
             </div>
           ))}
-          <div className="step-nav-end"><button className="btn btn-primary" type="button">Save preferences</button><button className="btn btn-night" type="button">Cancel</button></div>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <div className="step-nav-end"><button className="btn btn-primary" type="button" disabled={saving} onClick={() => savePreferences()}>{saving ? "Saving…" : "Save preferences"}</button><button className="btn btn-night" type="button" onClick={() => window.location.reload()}>Reload saved preferences</button></div>
         </article>
         <div className="brief-side">
           <article className="panel">
             <h2>Email delivery</h2>
             <p>Control when non-urgent activity emails arrive.</p>
-            <label className="field"><span>Non-urgent updates</span><select className="control" defaultValue="Daily summary"><option>Daily summary</option><option>Instant</option><option>Weekly</option></select></label>
+            <label className="field"><span>Non-urgent updates</span><select className="control" value={value.digest} onChange={(event) => setValue({ ...value, digest: event.target.value })}><option>Daily summary</option><option>Instant</option><option>Weekly</option></select></label>
             <p className="hint">Account security notices and important payment updates are sent as they happen.</p>
           </article>
           <article className="panel">
             <p className="eyebrow">Take a break from non-urgent alerts</p>
             <p>Pause optional email and JOBEX notifications without changing your individual preferences.</p>
-            <button className="btn btn-night" type="button">Pause optional alerts</button>
+            <button className="btn btn-night" type="button" disabled={saving} onClick={() => savePreferences({ ...value, paused: !value.paused, channels: Object.fromEntries(Object.entries(value.channels || {}).map(([title, channel]) => [title, ["Account security"].includes(title) ? channel : { email: false, inbox: false }])) })}>{value.paused ? "Resume optional alerts" : "Pause optional alerts"}</button>
           </article>
         </div>
       </div>
@@ -308,45 +419,8 @@ export function NotificationPreferences() {
 export function PaymentMethods() {
   return (
     <SettingsShell active="/settings/payments">
-      <Head kicker="Account & settings" title="Payment methods" lede="Manage saved cards and the billing information used for Cedar & Co. invoices." />
-      <div className="brief-layout">
-        <div className="stack">
-          <article className="panel">
-            <h2>Saved payment methods</h2>
-            <p className="hint">Your default card is used when you fund a milestone.</p>
-            <div className="mile spread"><div><strong>Visa ending in 4242</strong><p className="hint">Expires 08/29 · Samira Saleh</p></div><span className="tag">Default</span></div>
-            <div className="mile spread"><div><strong>Mastercard ending in 1881</strong><p className="hint">Expires 11/28 · Samira Saleh</p></div><span className="step-nav-end"><button className="btn btn-night" type="button">Make default</button><button className="text-danger" type="button">Remove</button></span></div>
-          </article>
-          <article className="panel">
-            <h2>Add a card</h2>
-            <p className="hint">Only the last four digits will be shown after the card is saved.</p>
-            <label className="field"><span>Name on card</span><input className="control" placeholder="Name as shown on card" /></label>
-            <label className="field"><span>Card number</span><input className="control" defaultValue="0000 0000 0000 0000" /></label>
-            <div className="pair">
-              <label className="field"><span>Expiration date</span><input className="control" placeholder="MM / YY" /></label>
-              <label className="field"><span>Security code</span><input className="control" placeholder="CVC" /></label>
-            </div>
-            <label className="check"><input type="checkbox" /> Make this my default payment method</label>
-            <div className="step-nav-end"><Link className="btn btn-primary" to="/settings/payments/new">Save card</Link><button className="btn btn-night" type="button">Cancel</button></div>
-          </article>
-        </div>
-        <div className="brief-side">
-          <article className="panel">
-            <h2>Billing information</h2>
-            <p className="hint">These details appear on your invoices.</p>
-            <label className="field"><span>Billing name</span><input className="control" defaultValue="Cedar & Co." /></label>
-            <label className="field"><span>Billing email</span><input className="control" defaultValue="billing@cedar.example" /></label>
-            <label className="field"><span>Billing address</span><input className="control" defaultValue="Amman, Jordan" /></label>
-            <Link className="btn btn-night" to="/settings/billing">Save billing details</Link>
-          </article>
-          <article className="panel danger-box">
-            <p className="eyebrow">Confirmation state</p>
-            <h2>Remove Mastercard ending in 1881?</h2>
-            <p>Visa ending in 4242 will remain your default. Past invoices won’t change.</p>
-            <div className="step-nav-end"><button className="btn btn-night" type="button">Cancel</button><button className="text-danger" type="button">Remove card</button></div>
-          </article>
-        </div>
-      </div>
+      <Head kicker="Account & settings" title="Payment methods" lede="Payment-provider integration is not configured for this application." />
+      <article className="panel"><h2>No saved payment methods</h2><p className="hint">Cards cannot be added or charged until a payment processor with hosted/tokenized fields is connected. Never enter card numbers or CVC into JOBEX forms.</p><Link className="btn btn-night" to="/settings/billing">Manage billing information</Link></article>
     </SettingsShell>
   );
 }
@@ -354,41 +428,17 @@ export function PaymentMethods() {
 export function AddPaymentMethod() {
   return (
     <SettingsShell active="/settings/payments">
-      <Head kicker="Payments / Add method" title="Add payment method" lede="Add a card for milestone funding and other client payments." />
-      <div className="brief-layout">
-        <div className="stack">
-          <article className="panel">
-            <h2>Card details</h2>
-            <label className="field"><span>Cardholder name</span><input className="control" defaultValue="Samira Saleh" /></label>
-            <label className="field"><span>Card number</span><input className="control" defaultValue="**** **** **** 4242" /></label>
-            <p className="hint">Enter the full card number before saving.</p>
-            <div className="pair">
-              <label className="field"><span>Expiry date</span><input className="control" placeholder="MM / YY" /></label>
-              <label className="field"><span>Security code</span><input className="control" placeholder="CVC" /></label>
-            </div>
-          </article>
-          <article className="panel">
-            <h2>Billing address</h2>
-            <label className="field"><span>Address line 1</span><input className="control" defaultValue="14 Market Street" /></label>
-            <div className="pair">
-              <label className="field"><span>City</span><input className="control" defaultValue="Amman" /></label>
-              <label className="field"><span>Postal code</span><input className="control" defaultValue="11118" /></label>
-            </div>
-            <label className="field"><span>Country</span><select className="control" defaultValue="Jordan"><option>Jordan</option></select></label>
-            <label className="check"><input type="checkbox" defaultChecked /> Use as the default payment method</label>
-            <button className="btn btn-primary" type="button">Save payment method</button>
-          </article>
-        </div>
-        <article className="panel">
-          <p className="eyebrow">After saving</p>
-          <p>Visa ending in 4242 is available for future payments. Adding a method does not fund a project.</p>
-        </article>
-      </div>
+      <Head kicker="Payments / Add method" title="Add payment method" lede="This feature is unavailable until a secure payment provider is configured." />
+      <article className="panel"><h2>Card entry disabled</h2><p className="hint">This application does not accept or store payment card details. No card has been saved. A provider-hosted tokenization flow is required before enabling this feature.</p><Link className="btn btn-night" to="/settings/payments">Back to payment methods</Link></article>
     </SettingsShell>
   );
 }
 
 export function BillingInformation() {
+  const { value, setValue, save, saving, error } = useAccountRecord("billing_information", { type: "Company", legalName: "", email: "", taxId: "", address1: "", address2: "", city: "", postalCode: "", country: "Jordan", emailInvoices: true, includeLegal: true });
+  const [notice, setNotice] = useState("");
+  function update(field, fieldValue) { setValue((current) => ({ ...current, [field]: fieldValue })); }
+  async function saveBilling() { setNotice(await save() ? "Billing information saved." : ""); }
   return (
     <SettingsShell active="/settings/payments">
       <Head kicker="Payments / Billing" title="Billing information" lede="Set the information JOBEX uses on receipts and invoices." />
@@ -396,27 +446,28 @@ export function BillingInformation() {
         <div className="stack">
           <article className="panel">
             <h2>Invoice details</h2>
-            <label className="field"><span>Billing type</span><select className="control" defaultValue="Company"><option>Company</option><option>Individual</option></select></label>
-            <label className="field"><span>Legal name</span><input className="control" defaultValue="Cedar & Co." /></label>
-            <label className="field"><span>Invoice email</span><input className="control" defaultValue="billing@cedar.example" /></label>
-            <label className="field"><span>Company tax ID (optional)</span><input className="control" placeholder="Enter a tax ID" /></label>
+            <label className="field"><span>Billing type</span><select className="control" value={value.type} onChange={(event) => update("type", event.target.value)}><option>Company</option><option>Individual</option></select></label>
+            <label className="field"><span>Legal name</span><input className="control" value={value.legalName} onChange={(event) => update("legalName", event.target.value)} /></label>
+            <label className="field"><span>Invoice email</span><input className="control" type="email" value={value.email} onChange={(event) => update("email", event.target.value)} /></label>
+            <label className="field"><span>Company tax ID (optional)</span><input className="control" value={value.taxId} onChange={(event) => update("taxId", event.target.value)} /></label>
           </article>
           <article className="panel">
             <h2>Billing address</h2>
-            <label className="field"><span>Address line 1</span><input className="control" defaultValue="14 Market Street" /></label>
-            <label className="field"><span>Address line 2 (optional)</span><input className="control" defaultValue="Suite 202" /></label>
+            <label className="field"><span>Address line 1</span><input className="control" value={value.address1} onChange={(event) => update("address1", event.target.value)} /></label>
+            <label className="field"><span>Address line 2 (optional)</span><input className="control" value={value.address2} onChange={(event) => update("address2", event.target.value)} /></label>
             <div className="pair">
-              <label className="field"><span>City</span><input className="control" defaultValue="Amman" /></label>
-              <label className="field"><span>Postal code</span><input className="control" defaultValue="11118" /></label>
+              <label className="field"><span>City</span><input className="control" value={value.city} onChange={(event) => update("city", event.target.value)} /></label>
+              <label className="field"><span>Postal code</span><input className="control" value={value.postalCode} onChange={(event) => update("postalCode", event.target.value)} /></label>
             </div>
-            <label className="field"><span>Country</span><select className="control" defaultValue="Jordan"><option>Jordan</option></select></label>
-            <button className="btn btn-primary" type="button">Save billing information</button>
+            <label className="field"><span>Country</span><select className="control" value={value.country} onChange={(event) => update("country", event.target.value)}><option>Jordan</option></select></label>
+            {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+            <button className="btn btn-primary" type="button" disabled={saving} onClick={saveBilling}>{saving ? "Saving…" : "Save billing information"}</button>
           </article>
         </div>
         <article className="panel">
           <h2>Invoice preferences</h2>
-          <div className="spread"><div><strong>Email a copy of new invoices</strong><p className="hint">Send copies to billing@cedar.example.</p></div><label className="switch">On<input type="checkbox" defaultChecked /></label></div>
-          <div className="spread"><div><strong>Include legal company information</strong><p className="hint">Applies to future invoices.</p></div><label className="switch">On<input type="checkbox" defaultChecked /></label></div>
+          <div className="spread"><div><strong>Email a copy of new invoices</strong><p className="hint">Send copies to the invoice email above.</p></div><label className="switch">{value.emailInvoices ? "On" : "Off"}<input type="checkbox" checked={value.emailInvoices} onChange={(event) => update("emailInvoices", event.target.checked)} /></label></div>
+          <div className="spread"><div><strong>Include legal company information</strong><p className="hint">Applies to future invoices.</p></div><label className="switch">{value.includeLegal ? "On" : "Off"}<input type="checkbox" checked={value.includeLegal} onChange={(event) => update("includeLegal", event.target.checked)} /></label></div>
         </article>
       </div>
     </SettingsShell>
@@ -424,20 +475,24 @@ export function BillingInformation() {
 }
 
 export function LanguagePreferences() {
+  const { value, setValue, save, saving, error } = useAccountRecord("regional_preferences", { language: "English", currency: "USD — US dollar", region: "Jordan", timeZone: "Asia/Amman (UTC+03:00)", dateFormat: "DD MMM YYYY" });
+  const [notice, setNotice] = useState("");
+  async function savePreferences() { setNotice(await save() ? "Language and regional preferences saved." : ""); }
   return (
     <SettingsShell active="/settings/language">
       <Head kicker="Account / Regional settings" title="Language & preferences" lede="Choose the language, currency, and regional formats you prefer." />
       <div className="brief-layout">
         <article className="panel">
           <h2>Regional formats</h2>
-          <label className="field"><span>Display language</span><select className="control" defaultValue="English"><option>English</option><option>العربية</option></select></label>
-          <label className="field"><span>Preferred currency</span><select className="control" defaultValue="USD — US dollar"><option>USD — US dollar</option></select></label>
-          <label className="field"><span>Country or region</span><select className="control" defaultValue="Jordan"><option>Jordan</option></select></label>
+          <label className="field"><span>Display language</span><select className="control" value={value.language} onChange={(event) => setValue({ ...value, language: event.target.value })}><option>English</option><option>العربية</option></select></label>
+          <label className="field"><span>Preferred currency</span><select className="control" value={value.currency} onChange={(event) => setValue({ ...value, currency: event.target.value })}><option>USD — US dollar</option></select></label>
+          <label className="field"><span>Country or region</span><select className="control" value={value.region} onChange={(event) => setValue({ ...value, region: event.target.value })}><option>Jordan</option></select></label>
           <div className="pair">
-            <label className="field"><span>Time zone</span><select className="control" defaultValue="Asia/Amman (UTC+03:00)"><option>Asia/Amman (UTC+03:00)</option></select></label>
-            <label className="field"><span>Date format</span><select className="control" defaultValue="DD MMM YYYY"><option>DD MMM YYYY</option></select></label>
+            <label className="field"><span>Time zone</span><select className="control" value={value.timeZone} onChange={(event) => setValue({ ...value, timeZone: event.target.value })}><option>Asia/Amman (UTC+03:00)</option></select></label>
+            <label className="field"><span>Date format</span><select className="control" value={value.dateFormat} onChange={(event) => setValue({ ...value, dateFormat: event.target.value })}><option>DD MMM YYYY</option></select></label>
           </div>
-          <button className="btn btn-primary" type="button">Save language & preferences</button>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <button className="btn btn-primary" type="button" disabled={saving} onClick={savePreferences}>{saving ? "Saving…" : "Save language & preferences"}</button>
         </article>
         <div className="brief-side">
           <article className="panel">
@@ -458,20 +513,44 @@ export function LanguagePreferences() {
 }
 
 export function PrivacySettings() {
+  const { user } = useJobex();
+  const { value, setValue, save, saving, error } = useAccountRecord("privacy_preferences", { visibility: "public", directMessages: "limited", marketplaceNews: false });
+  const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  async function savePreferences() { setNotice(await save() ? "Privacy preferences saved." : ""); }
+  async function exportAccountData() {
+    setExporting(true); setExportError("");
+    try {
+      const actions = ["profile", ...(user?.role === "client" ? ["projects"] : []), "proposals", "contracts", "payments", "saved", "notifications"];
+      const responses = await Promise.all(actions.map((action) => apiRequest(action, { params: action === "projects" ? { mine: "1" } : {} })));
+      const data = Object.fromEntries(actions.map((action, index) => [action, responses[index].data]));
+      for (const type of ["regional_preferences", "notification_preferences", "privacy_preferences", "billing_information", "support_ticket", "withdrawal_request"]) {
+        const { data: records } = await apiRequest("records", { params: { type } });
+        data[type] = records;
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), data }, null, 2)], { type: "application/json" }));
+      link.download = "jobex-account-export.json"; link.click(); URL.revokeObjectURL(link.href);
+    } catch (requestError) { setExportError(requestError.message); }
+    finally { setExporting(false); }
+  }
   return (
     <SettingsShell active="/settings/privacy">
       <Head kicker="Account / Privacy" title="Privacy settings" lede="Manage who can see your information and how JOBEX can use it." />
       <div className="brief-layout">
         <article className="panel">
           <h2>Profile and communication</h2>
-          <div className="mile spread"><div><strong>Profile visibility</strong><p className="hint">Control whether marketplace visitors can find your public profile.</p></div><span className="tag">Public</span></div>
-          <div className="mile spread"><div><strong>Direct messages</strong><p className="hint">Allow messages from verified clients and existing collaborators.</p></div><span className="tag">Limited</span></div>
-          <div className="spread"><div><strong>Marketplace news</strong><p className="hint">Allow optional communications about new services.</p></div><label className="switch">Off<input type="checkbox" /></label></div>
-          <button className="btn btn-primary" type="button">Save privacy settings</button>
+          <div className="mile spread"><div><strong>Profile visibility</strong><p className="hint">Control whether marketplace visitors can find your public profile.</p></div><select className="control" value={value.visibility} onChange={(event) => setValue({ ...value, visibility: event.target.value })}><option value="public">Public</option><option value="hidden">Hidden</option></select></div>
+          <div className="mile spread"><div><strong>Direct messages</strong><p className="hint">Allow messages from verified clients and existing collaborators.</p></div><select className="control" value={value.directMessages} onChange={(event) => setValue({ ...value, directMessages: event.target.value })}><option value="limited">Limited</option><option value="all">All users</option><option value="none">Nobody</option></select></div>
+          <div className="spread"><div><strong>Marketplace news</strong><p className="hint">Allow optional communications about new services.</p></div><label className="switch">{value.marketplaceNews ? "On" : "Off"}<input type="checkbox" checked={value.marketplaceNews} onChange={(event) => setValue({ ...value, marketplaceNews: event.target.checked })} /></label></div>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <button className="btn btn-primary" type="button" disabled={saving} onClick={savePreferences}>{saving ? "Saving…" : "Save privacy settings"}</button>
         </article>
         <article className="panel">
           <h2>Account data</h2>
-          <div className="spread"><div><strong>Export a copy</strong><p>Request your profile, messages, and account records.</p></div><button className="btn btn-night" type="button">Request</button></div>
+          <div className="spread"><div><strong>Export a copy</strong><p>Download your profile, projects, proposals, contracts, payments, saved items, notifications, and supported account records.</p></div><button className="btn btn-night" type="button" disabled={exporting} onClick={exportAccountData}>{exporting ? "Preparing…" : "Download export"}</button></div>
+          {exportError ? <p className="field-error" role="alert">{exportError}</p> : null}
           <p>To restrict account access, review deactivation options.</p>
           <Link className="btn btn-night" to="/settings/deactivate">Review deactivation</Link>
         </article>
@@ -486,24 +565,18 @@ export function AccountDeactivation() {
       <Head kicker="Account / Deactivation" title="Account deactivation" lede="Review the consequences before temporarily closing access to your JOBEX account." />
       <div className="brief-layout">
         <article className="panel">
-          <h2>Before deactivating</h2>
-          <p>You’ll lose access to your workspace. Existing contract records and invoices will be retained as required.</p>
+          <h2>Deactivation unavailable</h2>
+          <p>The current API cannot close an account or disable sign-in. This page will not submit a deactivation request.</p>
           <div className="danger-box">
-            <strong>Active work comes first</strong>
-            <p>You have an active Shopify storefront redesign contract. Close or resolve it before you can deactivate.</p>
+            <strong>Your account remains active</strong>
+            <p>Existing profile, project, message, and contract data remain unchanged.</p>
           </div>
-          <label className="field"><span>Reason for deactivation</span><select className="control" defaultValue="Taking a break"><option>Taking a break</option><option>No longer need JOBEX</option></select></label>
-          <label className="field"><span>Additional context (optional)</span><textarea className="control" placeholder="Tell us what could have improved your experience." /></label>
-          <label className="check"><input type="checkbox" /> I understand I will no longer be able to access my workspace.</label>
-          <div className="step-nav-end"><button className="btn btn-primary" type="button">Keep account</button><button className="btn btn-night" type="button" disabled>Deactivate account</button></div>
-          <p className="field-error">Deactivation is unavailable while you have an active contract.</p>
+          <Link className="btn btn-primary" to="/settings/privacy">Keep account</Link>
         </article>
         <div className="brief-side">
           <article className="panel">
-            <h2>Contract to resolve</h2>
-            <strong>Shopify storefront redesign</strong>
-            <p className="hint">Omar Nasser · Active · Jun 8–29</p>
-            <Link className="btn btn-night" to="/work/shopify-redesign/contract">View active contract</Link>
+            <h2>Need account closure?</h2>
+            <p className="hint">Contact the application administrator; this UI cannot deactivate accounts.</p>
           </article>
           <article className="panel">
             <p className="eyebrow">Need a temporary break?</p>

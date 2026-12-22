@@ -15,7 +15,7 @@ export async function apiRequest(action, options = {}) {
             body: body === undefined ? undefined : JSON.stringify(body)
         });
     } catch {
-        throw new Error("Cannot reach the JOBEX API. Make sure Apache and MariaDB are running.");
+        throw new Error("Cannot reach the JOBEX API. Check that the API and database are available.");
     }
 
     const result = await response.json().catch(() => ({}));

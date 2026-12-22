@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiRequest, saveSession } from "../../api";
 import { Logo, useJobex } from "../../shared/ui";
@@ -95,8 +95,9 @@ export function SignIn() {
           <p className="eyebrow">Account access</p>
           <h1>Sign in to JOBEX</h1>
           <p className="lede">Pick up where you left off in your workspace.</p>
-          <label className="field"><span>Email address</span><input className="control" name="email" type="email" defaultValue="samira@cedar.example" required /></label>
-          <label className="field"><span>Password</span><input className="control" name="password" type="password" defaultValue="JobexDemo2026!" required /></label>
+          <label className="field"><span>Email address</span><input className="control" name="email" type="email" required /></label>
+          <label className="field"><span>Password</span><input className="control" name="password" type="password" required /></label>
+          <p className="hint">Demo client: samira@cedar.example · Demo freelancer: omar@jobex.example · Password: JobexDemo2026!</p>
           <div className="check-row">
             <label className="check"><input type="checkbox" name="remember" /> Remember me</label>
             <Link to="/forgot-password">Forgot password?</Link>
@@ -162,10 +163,10 @@ export function CreateAccount() {
             </button>
           </div>
           <div className="pair">
-            <label className="field"><span>First name</span><input className="control" name="first" defaultValue="Samira" required /></label>
-            <label className="field"><span>Last name</span><input className="control" name="last" defaultValue="Saleh" required /></label>
+            <label className="field"><span>First name</span><input className="control" name="first" required /></label>
+            <label className="field"><span>Last name</span><input className="control" name="last" required /></label>
           </div>
-          <label className="field"><span>Email address</span><input className="control" name="email" type="email" defaultValue="samira@cedar.example" required /></label>
+          <label className="field"><span>Email address</span><input className="control" name="email" type="email" required /></label>
           <label className="field"><span>Password</span><input className="control" name="password" type="password" minLength={12} placeholder="Create a password" required /></label>
           <p className="hint">Use at least 12 characters.</p>
           <label className="check"><input type="checkbox" required /> I agree to the <Link to="/terms">Terms of Service</Link> and <Link to="/privacy">Privacy Policy</Link>.</label>
@@ -181,7 +182,7 @@ export function CreateAccount() {
 export function VerifyEmail() {
   const nav = useNavigate();
   const account = JSON.parse(sessionStorage.getItem("jobex-account") || "null");
-  const email = account?.email || "samira@cedar.example";
+  const email = account?.email || "your email address";
   const next = roleOf() === "freelancer" ? "/onboarding/freelancer/1" : "/onboarding/client";
   const after = roleOf() === "freelancer"
     ? "Email verified. Continue to your freelancer profile setup."
@@ -232,7 +233,8 @@ export function Forgot() {
           <p className="eyebrow">Account recovery</p>
           <h1>Forgot your password?</h1>
           <p className="lede">Enter the email address associated with your JOBEX account.</p>
-          <label className="field"><span>Email address</span><input className="control" type="email" defaultValue="samira@cedar.example" required /></label>
+          <label className="field"><span>Email address</span><input className="control" type="email" required /></label>
+          <p className="hint">Password recovery email is not configured. Sign in and change your password from account settings.</p>
           <button className="btn btn-primary btn-block" type="submit">Send recovery link</button>
           <div className="note">
             <strong>Check your inbox after sending</strong>
@@ -258,9 +260,10 @@ export function Reset() {
           <p className="eyebrow">Account recovery</p>
           <h1>Set a new password</h1>
           <p className="lede">Choose a password you haven’t used on JOBEX.</p>
-          <label className="field"><span>New password</span><input className="control" type="password" minLength={12} defaultValue="cedaraccess12" required /></label>
+          <label className="field"><span>New password</span><input className="control" type="password" minLength={12} required /></label>
           <p className="ok">✓ At least 12 characters</p>
-          <label className="field"><span>Confirm new password</span><input className="control" type="password" minLength={12} defaultValue="cedaraccess12" required /></label>
+          <label className="field"><span>Confirm new password</span><input className="control" type="password" minLength={12} required /></label>
+          <p className="hint">Use Change password in account settings after signing in. Email reset is not configured.</p>
           <p className="ok">✓ Passwords match</p>
           <button className="btn btn-primary btn-block" type="submit">Update password</button>
           <div className="note">
@@ -275,9 +278,17 @@ export function Reset() {
 
 export function ClientOnboarding() {
   const nav = useNavigate();
-  function submit(e) {
+  const { user } = useJobex();
+  const [profile, setProfile] = useState({ name: "", company: "", description: "" });
+  const [error, setError] = useState("");
+  useEffect(() => { apiRequest("profile").then(({ data }) => setProfile({ name: data.name || user?.name || "", company: data.company || "", description: data.description || "" })).catch((requestError) => setError(requestError.message)); }, [user]);
+  async function submit(e) {
     e.preventDefault();
-    nav("/welcome");
+    const form = new FormData(e.currentTarget);
+    try {
+      await apiRequest("profile", { method: "POST", body: { name: form.get("name"), company: form.get("company"), description: form.get("needs") } });
+      nav("/welcome");
+    } catch (requestError) { setError(requestError.message); }
   }
   return (
     <Gate action={<HeaderButton to="/">Save & exit</HeaderButton>}>
@@ -287,18 +298,18 @@ export function ClientOnboarding() {
         <p className="lede">Tell JOBEX who you are and what you’re hiring for. You can update your answers later.</p>
         <h2>Personal information</h2>
         <div className="pair">
-          <label className="field"><span>Full name</span><input className="control" name="name" defaultValue="Samira Saleh" required /></label>
-          <label className="field"><span>Role</span><input className="control" defaultValue="E-commerce lead" required /></label>
+          <label className="field"><span>Full name</span><input className="control" name="name" value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} required /></label>
+          <label className="field"><span>Role</span><input className="control" name="role" placeholder="Your role" /></label>
         </div>
         <h2>Company details</h2>
         <div className="pair">
           <label className="field"><span>Hiring as</span>
             <select className="control" defaultValue="Company"><option>Company</option><option>Individual</option></select>
           </label>
-          <label className="field"><span>Company name</span><input className="control" defaultValue="Cedar & Co." required /></label>
+          <label className="field"><span>Company name</span><input className="control" name="company" value={profile.company} onChange={(event) => setProfile({ ...profile, company: event.target.value })} required /></label>
         </div>
         <h2>Hiring needs</h2>
-        <label className="field"><span>What do you need help with?</span><input className="control" defaultValue="E-commerce development · Shopify" required /></label>
+        <label className="field"><span>What do you need help with?</span><input className="control" name="needs" value={profile.description} onChange={(event) => setProfile({ ...profile, description: event.target.value })} required /></label>
         <label className="field"><span>Hiring timeline</span>
           <select className="control" defaultValue="Within the next month">
             <option>Within the next month</option>
@@ -306,6 +317,7 @@ export function ClientOnboarding() {
             <option>In 2–3 months</option>
           </select>
         </label>
+        {error ? <p className="field-error" role="alert">{error}</p> : null}
         <div className="form-end">
           <p className="hint">Your account is ready after this step.</p>
           <button className="btn btn-primary" type="submit">Complete client setup</button>
@@ -364,29 +376,44 @@ export function FreelancerOnboarding() {
   const { step = "1" } = useParams();
   const index = Math.min(8, Math.max(1, Number(step) || 1));
   const nav = useNavigate();
+  const { user } = useJobex();
   const next = index === 8 ? "/welcome" : `/onboarding/freelancer/${index + 1}`;
-  function submit(e) {
+  const [profile, setProfile] = useState({ name: "", title: "", bio: "", rate: "", city: "", availability: "available", skills: [] });
+  const [skillDraft, setSkillDraft] = useState("");
+  const [portfolio, setPortfolio] = useState({ title: "", description: "" });
+  const [error, setError] = useState("");
+  useEffect(() => {
+    apiRequest("profile").then(({ data }) => setProfile({
+      name: data.name || user?.name || "",
+      title: data.title || "",
+      bio: data.bio || "",
+      rate: data.rate ?? "",
+      city: data.city || "",
+      availability: data.availability || "available",
+      skills: data.skills || []
+    })).catch((requestError) => setError(requestError.message));
+  }, [user]);
+  async function submit(e) {
     e.preventDefault();
-    nav(next);
+    setError("");
+    try {
+      await apiRequest("profile", { method: "POST", body: profile });
+      if (index === 6 && portfolio.title.trim()) {
+        await apiRequest("portfolio", { method: "POST", body: { title: portfolio.title, description: portfolio.description } });
+      }
+      nav(next);
+    } catch (requestError) { setError(requestError.message); }
   }
   return (
     <OnboardShell index={index} onSubmit={submit}>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       {index === 1 && (
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Add your personal information</h1>
           <p className="lede">Use the name you want clients to see. Your contact email stays private.</p>
-          <div className="pair">
-            <label className="field"><span>First name</span><input className="control" defaultValue="Omar" required /></label>
-            <label className="field"><span>Last name</span><input className="control" defaultValue="Nasser" required /></label>
-          </div>
-          <label className="field"><span>Public display name</span><input className="control" defaultValue="Omar Nasser" required /></label>
-          <div className="pair">
-            <label className="field"><span>Location</span>
-              <select className="control" defaultValue="Amman, Jordan"><option>Amman, Jordan</option><option>Dubai, UAE</option><option>Remote</option></select>
-            </label>
-            <label className="field"><span>Contact email</span><input className="control" type="email" defaultValue="omar@studio.example" required /></label>
-          </div>
+          <label className="field"><span>Public display name</span><input className="control" value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} required /></label>
+          <label className="field"><span>Location</span><input className="control" value={profile.city} onChange={(event) => setProfile({ ...profile, city: event.target.value })} /></label>
           <Why text="Clients will see your display name and location, not your private contact details." />
           <div className="step-nav">
             <Link className="btn btn-dark" to="/create-account">Back to role selection</Link>
@@ -398,19 +425,8 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Choose your specialization</h1>
-          <p className="lede">Show up in the right searches with a clear professional title and one primary service category.</p>
-          <label className="field"><span>Professional title</span><input className="control" defaultValue="Full-stack developer" required /></label>
-          <div className="pair">
-            <label className="field"><span>Service category</span>
-              <select className="control" defaultValue="Web development"><option>Web development</option><option>Product design</option><option>Writing & translation</option></select>
-            </label>
-            <label className="field"><span>Specialization</span>
-              <select className="control" defaultValue="Shopify and e-commerce"><option>Shopify and e-commerce</option><option>Web applications</option><option>Content sites</option></select>
-            </label>
-          </div>
-          <label className="field"><span>Profile introduction</span>
-            <textarea className="control" defaultValue="I build Shopify storefronts and web applications with a focus on performance and accessible checkout." />
-          </label>
+          <label className="field"><span>Professional title</span><input className="control" value={profile.title} onChange={(event) => setProfile({ ...profile, title: event.target.value })} required /></label>
+          <label className="field"><span>Profile introduction</span><textarea className="control" value={profile.bio} onChange={(event) => setProfile({ ...profile, bio: event.target.value })} /></label>
           <Why text="A focused headline helps clients understand the kind of brief you can take on." />
           <StepNav back="/onboarding/freelancer/1" />
         </>
@@ -419,15 +435,9 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Add the skills you use</h1>
-          <p className="lede">Choose up to ten searchable skills. Lead with the skills you want to be hired for.</p>
-          <label className="field"><span>Search skills</span>
-            <input className="control" placeholder="Search or add a skill" />
-          </label>
-          <div className="chips">
-            {["Shopify", "Liquid", "React", "Node.js", "JavaScript", "Checkout QA"].map((skill) => <span className="chip" key={skill}>{skill} ×</span>)}
-          </div>
-          <p className="hint">6 of 10 skills added</p>
-          <Why text="Skills help JOBEX match you with projects such as Shopify storefront redesign." />
+          <div className="row"><input className="control" value={skillDraft} onChange={(event) => setSkillDraft(event.target.value)} placeholder="Add a skill saved in the catalog" /><button className="btn btn-dark" type="button" onClick={() => { const skill = skillDraft.trim(); if (skill && !profile.skills.includes(skill)) setProfile({ ...profile, skills: [...profile.skills, skill] }); setSkillDraft(""); }}>Add</button></div>
+          <div className="chips">{profile.skills.map((skill) => <button className="chip" key={skill} type="button" onClick={() => setProfile({ ...profile, skills: profile.skills.filter((item) => item !== skill) })}>{skill} ×</button>)}</div>
+          <Why text="Skills help JOBEX match you with open projects." />
           <StepNav back="/onboarding/freelancer/2" />
         </>
       )}
@@ -435,18 +445,8 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Show your professional experience</h1>
-          <p className="lede">Add a role or recent client project that illustrates the kind of work you can do.</p>
-          <label className="field"><span>Role</span><input className="control" defaultValue="Full-stack developer" required /></label>
-          <label className="field"><span>Organization</span><input className="control" defaultValue="Northline Studio" required /></label>
-          <div className="pair">
-            <label className="field"><span>Period</span><input className="control" defaultValue="2021–present" required /></label>
-            <label className="field"><span>Relevant experience</span><input className="control" defaultValue="7 years" required /></label>
-          </div>
-          <label className="field"><span>Responsibilities</span>
-            <textarea className="control" defaultValue="Built and maintained e-commerce sites, including product discovery and mobile checkout improvements." />
-          </label>
-          <button className="btn btn-dark" type="button">Add another role</button>
-          <Why text="Specific outcomes make it easier for clients to assess your experience." />
+          <label className="field"><span>Experience summary</span><textarea className="control" value={profile.bio} onChange={(event) => setProfile({ ...profile, bio: event.target.value })} /></label>
+          <Why text="This summary is stored on your public profile." />
           <StepNav back="/onboarding/freelancer/3" />
         </>
       )}
@@ -454,17 +454,7 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Set your hourly rate</h1>
-          <p className="lede">Set a public starting rate. You can propose a different price for a specific brief.</p>
-          <div className="pair">
-            <label className="field"><span>Hourly rate</span><input className="control" defaultValue="$70.00" required /></label>
-            <label className="field"><span>Currency</span>
-              <select className="control" defaultValue="USD"><option>USD</option><option>EUR</option><option>AED</option></select>
-            </label>
-          </div>
-          <div className="note">
-            <strong>Public display</strong>
-            <p>$70/hour · Fixed-price bids can be priced independently.</p>
-          </div>
+          <label className="field"><span>Hourly rate</span><input className="control" value={profile.rate} onChange={(event) => setProfile({ ...profile, rate: event.target.value })} required /></label>
           <Why text="Clients see this rate in search. A fixed-price proposal can still use milestone pricing." />
           <StepNav back="/onboarding/freelancer/4" />
         </>
@@ -473,16 +463,8 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Add a portfolio project</h1>
-          <p className="lede">Include a relevant sample and describe exactly what you contributed.</p>
-          <label className="field"><span>Project title</span><input className="control" defaultValue="Northline Shopify rebuild" /></label>
-          <label className="field"><span>Your contribution</span>
-            <textarea className="control" defaultValue="Rebuilt product templates, improved collections, and tested the checkout on mobile." />
-          </label>
-          <div className="note">
-            <p className="eyebrow">Portfolio media</p>
-            <p>Drop an image or browse to add a screenshot. JPG, PNG, or PDF.</p>
-            <button className="btn btn-dark" type="button">Choose media</button>
-          </div>
+          <label className="field"><span>Project title</span><input className="control" value={portfolio.title} onChange={(event) => setPortfolio({ ...portfolio, title: event.target.value })} /></label>
+          <label className="field"><span>Your contribution</span><textarea className="control" value={portfolio.description} onChange={(event) => setPortfolio({ ...portfolio, description: event.target.value })} /></label>
           <Why text="Use work you have permission to share. A portfolio sample is optional for now." />
           <StepNav back="/onboarding/freelancer/5" skip="/onboarding/freelancer/7" />
         </>
@@ -491,23 +473,7 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Tell clients when you’re available</h1>
-          <p className="lede">Set your next start date and weekly capacity so clients can plan realistically.</p>
-          <div className="pair">
-            <label className="field"><span>Weekly availability</span>
-              <select className="control" defaultValue="Up to 20 hours/week">
-                <option>Up to 20 hours/week</option>
-                <option>Up to 10 hours/week</option>
-                <option>30+ hours/week</option>
-              </select>
-            </label>
-            <label className="field"><span>Available from</span><input className="control" defaultValue="Jun 8" required /></label>
-          </div>
-          <label className="field"><span>Preferred engagement</span>
-            <select className="control" defaultValue="Fixed-price or hourly"><option>Fixed-price or hourly</option><option>Fixed price</option><option>Hourly</option></select>
-          </label>
-          <label className="field"><span>Time zone</span>
-            <select className="control" defaultValue="Asia/Amman (UTC+03:00)"><option>Asia/Amman (UTC+03:00)</option><option>Asia/Dubai (UTC+04:00)</option><option>UTC</option></select>
-          </label>
+          <label className="field"><span>Availability</span><select className="control" value={profile.availability} onChange={(event) => setProfile({ ...profile, availability: event.target.value })}><option value="available">Available</option><option value="busy">Busy</option></select></label>
           <Why text="JOBEX uses this information to surface projects that fit your schedule." />
           <StepNav back="/onboarding/freelancer/6" />
         </>
@@ -516,18 +482,13 @@ export function FreelancerOnboarding() {
         <>
           <p className="eyebrow">Freelancer onboarding</p>
           <h1>Review your public profile</h1>
-          <p className="lede">Check how clients will see your profile before you publish it.</p>
           <div className="note preview-card">
-            <h2>Omar Nasser</h2>
-            <p>Full-stack developer · Amman, Jordan · Available Jun 8</p>
-            <p>$70/hour · Up to 20 hours/week</p>
-            <p>Shopify, Liquid, React, Node.js, JavaScript, checkout QA</p>
-            <hr />
-            <p><strong>Portfolio: Northline Shopify rebuild</strong></p>
-            <p>Profile details complete. Review your portfolio sample before publishing.</p>
+            <h2>{profile.name || "Your name"}</h2>
+            <p>{profile.title || "Professional title"} · {profile.city || "Location not set"}</p>
+            <p>${profile.rate || "—"}/hour · {profile.availability}</p>
+            <p>{(profile.skills || []).join(", ") || "No skills saved yet"}</p>
           </div>
           <Link className="btn btn-dark" to="/onboarding/freelancer/1">Edit profile details</Link>
-          <Why text="You can return to any step to edit it. Private contact and account details aren’t shown here." />
           <StepNav back="/onboarding/freelancer/7" submit="Publish profile" />
         </>
       )}
@@ -547,7 +508,7 @@ export function Welcome() {
         <div className="welcome-grid">
           <article className="note">
             <h2>For clients</h2>
-            <p>Your Cedar & Co. profile is ready. Post your first brief or shortlist Shopify talent.</p>
+            <p>Your client profile is ready. Post your first brief or shortlist talent.</p>
             {user?.role === "client" ? <Link className="btn btn-primary" to="/client">Open client dashboard</Link> : null}
           </article>
           <article className="note">

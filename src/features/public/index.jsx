@@ -1,13 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiRequest } from "../../api";
-import { categories, freelancers, projects } from "../../data";
 import { PublicShell, useJobex } from "../../shared/ui";
 
-const faces = ["maya", "omar", "lina"].map((id) => freelancers.find((f) => f.id === id));
-const featuredProjects = ["shopify-redesign", "arabic-onboarding", "sales-dashboard"].map((id) => projects.find((p) => p.id === id));
-
-function categoryName(id) {
+function categoryName(id, categories = []) {
   return categories.find((c) => c.id === id)?.name || id;
 }
 
@@ -23,7 +19,8 @@ function SearchBox({ value, onChange, placeholder, onSubmit, light }) {
 
 function ProjectRow({ project }) {
   const { saved, toggleSave } = useJobex();
-  const on = saved.projects.includes(project.id);
+  const projectKey = project.slug || project.id;
+  const on = saved.projects.includes(projectKey);
   return (
     <article className="brief-row">
       <span className="small muted">{categoryName(project.category)} · {project.status}</span>
@@ -32,8 +29,8 @@ function ProjectRow({ project }) {
       <div className="row-actions">
         <span><span className="muted small">Budget estimate</span><br />{project.budget}</span>
         <span className="row">
-          <Link to={`/projects/${project.slug || project.id}`}>View project</Link>
-          <button className="btn btn-secondary" type="button" style={{ height: 40 }} onClick={() => toggleSave("projects", project.id)}>{on ? "Saved" : "Save project"}</button>
+          <Link to={`/projects/${projectKey}`}>View project</Link>
+          <button className="btn btn-secondary" type="button" style={{ height: 40 }} onClick={() => toggleSave("projects", projectKey)}>{on ? "Saved" : "Save project"}</button>
         </span>
       </div>
     </article>
@@ -53,6 +50,17 @@ function Pager() {
 
 export function Home() {
   const [q, setQ] = useState("");
+  const [categories, setCategories] = useState([]);
+  const [people, setPeople] = useState([]);
+  const [featuredProjects, setFeaturedProjects] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([apiRequest("categories"), apiRequest("freelancers"), apiRequest("projects")])
+      .then(([categoryResponse, freelancerResponse, projectResponse]) => {
+        setCategories(categoryResponse.data); setPeople(freelancerResponse.data); setFeaturedProjects(projectResponse.data.slice(0, 3));
+      })
+      .catch((requestError) => setError(requestError.message));
+  }, []);
   return (
     <PublicShell>
       <section className="hero">
@@ -82,11 +90,12 @@ export function Home() {
               <h2 style={{ fontSize: 28, margin: "6px 0 4px" }}>Open projects</h2>
               <p className="small" style={{ color: "#cfcfcf" }}>Start with a live brief.</p>
               {featuredProjects.slice(0, 2).map((p) => (
-                <Link className="brief" key={p.id} to={`/projects/${p.id}`}>
+                <Link className="brief" key={p.id} to={`/projects/${p.slug}`}>
                   <strong>{p.title}</strong>
-                  <span>{categoryName(p.category)} · {p.budget}</span>
+                  <span>{p.categoryName || categoryName(p.category)} · {p.budget}</span>
                 </Link>
               ))}
+              {featuredProjects.length === 0 ? <p className="small">No open projects are currently listed.</p> : null}
               <Link className="btn btn-text" to="/projects">Browse projects</Link>
             </div>
           </aside>
@@ -98,9 +107,9 @@ export function Home() {
           <h2>Popular categories</h2>
           <p className="section-lead">Browse the services clients hire for most often.</p>
           <div className="cat-grid">
-            {categories.map((c) => (
+            {categories.map((c, index) => (
               <Link key={c.id} className="cat-card" to={`/categories/${c.id}`}>
-                <span className="index">{c.index} /</span>
+                <span className="index">{String(index + 1).padStart(2, "0")} /</span>
                 <strong>{c.name}</strong>
                 <span className="muted">{c.blurb}</span>
               </Link>
@@ -114,10 +123,10 @@ export function Home() {
           <h2>Featured freelancers</h2>
           <p className="section-lead">Explore profiles, compare skills, and find someone who fits your brief.</p>
           <div className="talent-grid">
-            {faces.map((f) => (
+            {people.slice(0, 3).map((f) => (
               <article key={f.id} className="person-card">
                 <div className="person">
-                  <img className="portrait" src={f.photo} alt="" />
+                  <img className="portrait" src={f.photo || "/images/avatar-omar.png"} alt="" />
                   <div>
                     <strong>{f.name}</strong>
                     <p className="muted small">{f.role}</p>
@@ -164,18 +173,19 @@ export function Home() {
           <div className="project-grid">
             {featuredProjects.map((p) => (
               <article key={p.id} className="project-card">
-                <span className="small muted">{categoryName(p.category)} · {p.status}</span>
+                <span className="small muted">{p.categoryName || categoryName(p.category)} · {p.status}</span>
                 <strong>{p.title}</strong>
                 <span className="muted">{p.summary}</span>
                 <div className="meta-row">
                   <span><span className="muted small">Budget estimate</span><br />{p.budget}</span>
-                  <Link to={`/projects/${p.id}`}>View project</Link>
+                  <Link to={`/projects/${p.slug}`}>View project</Link>
                 </div>
               </article>
             ))}
           </div>
         </div>
       </section>
+      {error ? <div className="wrap"><p className="field-error" role="alert">Marketplace data unavailable: {error}</p></div> : null}
 
       <section className="band">
         <div className="wrap">
@@ -209,13 +219,22 @@ export function Home() {
 
 export function Talent() {
   const { saved, toggleSave } = useJobex();
-  const [liveFreelancers, setLiveFreelancers] = useState(null);
+  const [liveFreelancers, setLiveFreelancers] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [error, setError] = useState("");
+  const [filters, setFilters] = useState({ category: "", skill: "", minimum: "", maximum: "", availability: "", rating: "" });
+  const [applied, setApplied] = useState(filters);
+  const [sort, setSort] = useState("rating");
   useEffect(() => {
-    apiRequest("freelancers").then((result) => setLiveFreelancers(result.data)).catch(() => {});
+    Promise.all([apiRequest("freelancers"), apiRequest("categories")]).then(([talent, categoryResponse]) => {
+      setLiveFreelancers(talent.data); setCategories(categoryResponse.data);
+    }).catch((requestError) => setError(requestError.message));
   }, []);
-  const [query, setQuery] = useState("Shopify developer");
-  const shortlisted = saved.people.includes("omar") || saved.people.length === 0;
-  const talentList = liveFreelancers || faces;
+  const [query, setQuery] = useState("");
+  const talentList = liveFreelancers.filter((person) => {
+    const text = `${person.name} ${person.role} ${(person.skills || []).join(" ")}`.toLowerCase();
+    return (!query || text.includes(query.toLowerCase())) && (!applied.category || person.skills?.some((skill) => skill.toLowerCase().includes(applied.category.toLowerCase()))) && (!applied.skill || person.skills?.some((skill) => skill.toLowerCase().includes(applied.skill.toLowerCase()))) && (!applied.minimum || Number(person.rate) >= Number(applied.minimum)) && (!applied.maximum || Number(person.rate) <= Number(applied.maximum)) && (!applied.availability || (applied.availability === "now" ? person.availability === "Available now" : true)) && (!applied.rating || Number(person.rating) >= Number(applied.rating));
+  }).sort((a, b) => sort === "rate" ? Number(a.rate) - Number(b.rate) : Number(b.rating) - Number(a.rating));
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -228,32 +247,31 @@ export function Talent() {
       <div className="wrap page-body talent-layout">
         <aside className="filters">
           <h2>Filters</h2>
-          <label className="field"><span>Service category</span><select className="control" defaultValue="web"><option value="web">Web development</option>{categories.filter((c) => c.id !== "web").map((c) => <option key={c.id}>{c.name}</option>)}</select></label>
-          <label className="field"><span>Skill</span><input className="control" defaultValue="Shopify, Liquid" /></label>
-          <label className="field"><span>Experience</span><select className="control" defaultValue="mid"><option value="mid">Intermediate or expert</option><option>Any experience</option></select></label>
-          <label className="field"><span>Hourly rate</span><div className="row"><input className="control" defaultValue="$40" aria-label="Minimum rate" /><input className="control" defaultValue="$80" aria-label="Maximum rate" /></div></label>
-          <label className="field"><span>Availability</span><select className="control"><option>Within 2 weeks</option><option>Available now</option></select></label>
-          <label className="field"><span>Language</span><select className="control"><option>English or Arabic</option><option>English</option><option>Arabic</option></select></label>
-          <label className="field"><span>Rating</span><select className="control"><option>4.5 stars and above</option><option>4 stars and above</option></select></label>
-          <div className="row"><button className="btn btn-primary" type="button">Apply filters</button><button className="btn btn-text" type="button" onClick={() => setQuery("")}>Clear</button></div>
+          <label className="field"><span>Skill category</span><select className="control" value={filters.category} onChange={(event) => setFilters({ ...filters, category: event.target.value })}><option value="">All skills</option>{categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}</select></label>
+          <label className="field"><span>Skill</span><input className="control" value={filters.skill} onChange={(event) => setFilters({ ...filters, skill: event.target.value })} /></label>
+          <label className="field"><span>Hourly rate</span><div className="row"><input className="control" type="number" placeholder="Min" value={filters.minimum} onChange={(event) => setFilters({ ...filters, minimum: event.target.value })} aria-label="Minimum rate" /><input className="control" type="number" placeholder="Max" value={filters.maximum} onChange={(event) => setFilters({ ...filters, maximum: event.target.value })} aria-label="Maximum rate" /></div></label>
+          <label className="field"><span>Availability</span><select className="control" value={filters.availability} onChange={(event) => setFilters({ ...filters, availability: event.target.value })}><option value="">Any</option><option value="now">Available now</option></select></label>
+          <label className="field"><span>Rating</span><select className="control" value={filters.rating} onChange={(event) => setFilters({ ...filters, rating: event.target.value })}><option value="">Any rating</option><option value="4">4+</option><option value="4.5">4.5+</option></select></label>
+          <div className="row"><button className="btn btn-primary" type="button" onClick={() => setApplied(filters)}>Apply filters</button><button className="btn btn-text" type="button" onClick={() => { const clear = { category: "", skill: "", minimum: "", maximum: "", availability: "", rating: "" }; setFilters(clear); setApplied(clear); setQuery(""); }}>Clear</button></div>
         </aside>
         <div className="stack">
           <div className="shortlist-banner">
             <div>
-              <h3>Smart Talent Shortlist</h3>
-              <p className="small" style={{ color: "#d5d5d5", marginTop: 6 }}>Omar matches Shopify, Liquid, availability, and your rate range. Add up to three people to compare what each can deliver.</p>
+              <h3>Talent shortlist</h3>
+              <p className="small" style={{ color: "#d5d5d5", marginTop: 6 }}>Save freelancers to your account shortlist and compare them later.</p>
             </div>
             <div className="row">
-              <Link className="btn btn-primary" to="/client/talent">Compare selected (1)</Link>
+              <Link className="btn btn-primary" to="/client/talent">Compare selected ({saved.people.length})</Link>
               <Link className="btn btn-secondary" to="/client/saved">View shortlist</Link>
             </div>
           </div>
           <div className="spread">
-            <div><strong>18 professionals</strong><p className="small muted">Sort by: Best match</p></div>
-            <button className="btn btn-secondary" type="button">Change sort</button>
+            <div><strong>{talentList.length} professionals</strong><p className="small muted">Sort: {sort === "rating" ? "Highest rating" : "Lowest rate"}</p></div>
+            <select className="control" aria-label="Sort talent" value={sort} onChange={(event) => setSort(event.target.value)}><option value="rating">Highest rating</option><option value="rate">Lowest rate</option></select>
           </div>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}
           {talentList.map((f) => {
-            const picked = f.id === "omar" ? shortlisted : saved.people.includes(f.id);
+            const picked = saved.people.includes(f.id);
             return (
               <article key={f.id} className="person-row">
                 <div className="person">
@@ -272,7 +290,7 @@ export function Talent() {
               </article>
             );
           })}
-          <Pager />
+          {talentList.length === 0 ? <p className="panel">No freelancers match the applied filters.</p> : null}
         </div>
       </div>
     </PublicShell>
@@ -281,18 +299,23 @@ export function Talent() {
 
 export function Profile() {
   const { id } = useParams();
-  const f = freelancers.find((person) => person.id === id) || freelancers.find((person) => person.id === "omar");
+  const [liveFreelancer, setLiveFreelancer] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    apiRequest("freelancers", { params: { slug: id } }).then(({ data }) => setLiveFreelancer(data[0] || null)).catch((requestError) => setError(requestError.message));
+  }, [id]);
+  const f = liveFreelancer;
   const { saved, toggleSave } = useJobex();
-  const omar = f.id === "omar";
+  if (!f) return <PublicShell><div className="wrap page-body"><p className={error ? "field-error" : "hint"}>{error || "Loading profile or freelancer not found."}</p><Link to="/talent">Back to talent directory</Link></div></PublicShell>;
   return (
     <PublicShell>
       <div className="wrap page-intro">
         <p className="eyebrow">Find talent / Profile</p>
         <h1>{f.name}</h1>
-        <p className="lede-soft">{f.role} · {f.skills.join(", ")}{omar ? " · English and Arabic" : ""}</p>
+        <p className="lede-soft">{f.role} · {(f.skills || []).join(", ")}</p>
         <div className="spread" style={{ marginTop: 16 }}>
           <div className="person">
-            <img className="portrait" src={f.photo || "/images/omar.png"} alt="" />
+            <img className="portrait" src={f.photo || "/images/avatar-omar.png"} alt="" />
             <span>★ {f.rating} ({f.reviews} reviews) · ${f.rate}/hr · {f.availability}</span>
           </div>
           <div className="row">
@@ -305,56 +328,26 @@ export function Profile() {
         <div className="stack">
           <article className="card">
             <h2 style={{ fontSize: 22 }}>About {f.name.split(" ")[0]}</h2>
-            <p style={{ marginTop: 8 }}>{f.summary}</p>
-            <div className="chips" style={{ marginTop: 12 }}>{f.skills.map((s) => <span key={s} className="chip">{s}</span>)}</div>
+            <p style={{ marginTop: 8 }}>{f.summary || "No biography provided."}</p>
+            <div className="chips" style={{ marginTop: 12 }}>{(f.skills || []).map((s) => <span key={s} className="chip">{s}</span>)}</div>
           </article>
-          {omar ? (
-            <article className="card">
-              <h2 style={{ fontSize: 22 }}>Portfolio</h2>
-              <div className="spread" style={{ marginTop: 12, alignItems: "center" }}>
-                <div className="person" style={{ alignItems: "flex-start" }}>
-                  <img src="/images/storefront.png" alt="Laptop showing a ceramics storefront" style={{ width: 120, height: 84, objectFit: "cover", borderRadius: 10 }} />
-                  <div>
-                    <strong>Northline Shopify rebuild</strong>
-                    <p className="muted">Collection filtering, product page updates, and mobile checkout QA.</p>
-                  </div>
-                </div>
-                <Link to="/projects/shopify-redesign">View project</Link>
-              </div>
-            </article>
-          ) : null}
+          <article className="card"><h2 style={{ fontSize: 22 }}>Portfolio</h2>{(f.portfolio || []).length ? (f.portfolio || []).map((item) => <div key={item.id} style={{ marginTop: 10 }}><strong>{item.title}</strong><p className="muted">{item.description || "No description saved."}</p></div>) : <p className="muted" style={{ marginTop: 8 }}>No public portfolio entries are saved for this profile.</p>}</article>
           <article className="card">
             <h2 style={{ fontSize: 22 }}>Professional experience</h2>
-            {omar ? (
-              <>
-                <p style={{ marginTop: 10 }}><strong>Independent Shopify developer</strong><br />2021–Present · E-commerce builds and performance improvements</p>
-                <p style={{ marginTop: 10 }}><strong>Front-end developer, Northline Studio</strong><br />2018–2021 · Commerce themes and design systems</p>
-              </>
-            ) : <p style={{ marginTop: 10 }}><strong>{f.role}</strong><br />Independent · {f.city}</p>}
+            <p style={{ marginTop: 10 }}>{f.city || "Location not provided"} · {f.role}</p>
           </article>
           <article className="card">
             <h2 style={{ fontSize: 22 }}>Client reviews</h2>
-            {omar ? (
-              <p style={{ marginTop: 8 }}><strong>Nadia Rahman · 5.0</strong><br />“Omar showed us what changed in staging and left clear instructions.”</p>
-            ) : <p style={{ marginTop: 8 }}>★ {f.rating} · {f.reviews} reviews</p>}
+            <p style={{ marginTop: 8 }}>★ {f.rating} · {f.reviews} review(s)</p>
+            {(f.reviewItems || []).map((review) => <p key={`${review.reviewerName}-${review.createdAt}`} style={{ marginTop: 8 }}><strong>{review.reviewerName}</strong> · {review.rating}/5<br />{review.comment}</p>)}
           </article>
         </div>
-        {omar ? (
-          <aside className="card stack">
-            <h2 style={{ fontSize: 22 }}>Services & pricing</h2>
-            <p><strong>Shopify storefront audit</strong><br /><span className="muted">From $250 fixed</span></p>
-            <p><strong>Theme development</strong><br /><span className="muted">$70/hr · Fixed bids available</span></p>
-            <p><strong>Availability: 25 hrs/week</strong><br /><span className="muted">Typically responds within 1 business day.</span></p>
-            <Link className="btn btn-secondary" to={`/client/invite?freelancer=${f.id}`}>Invite to project</Link>
-            <button className="btn btn-ghost" style={{ color: "var(--night)", border: "1px solid var(--stone)" }} type="button" onClick={() => toggleSave("people", f.id)}>{saved.people.includes(f.id) ? "Saved profile" : "Save profile"}</button>
-          </aside>
-        ) : (
-          <aside className="card stack">
-            <h2 style={{ fontSize: 22 }}>Services & pricing</h2>
-            <p><strong>{f.role}</strong><br /><span className="muted">${f.rate}/hr · {f.availability}</span></p>
-            <button className="btn btn-secondary" type="button" onClick={() => toggleSave("people", f.id)}>{saved.people.includes(f.id) ? "Saved profile" : "Save profile"}</button>
-          </aside>
-        )}
+        <aside className="card stack">
+          <h2 style={{ fontSize: 22 }}>Services & pricing</h2>
+          <p><strong>{f.role}</strong><br /><span className="muted">${f.rate}/hr · {f.availability}</span></p>
+          <Link className="btn btn-secondary" to={`/client/invite?freelancer=${f.id}`}>Invite to project</Link>
+          <button className="btn btn-ghost" style={{ color: "var(--night)", border: "1px solid var(--stone)" }} type="button" onClick={() => toggleSave("people", f.id)}>{saved.people.includes(f.id) ? "Saved profile" : "Save profile"}</button>
+        </aside>
       </div>
     </PublicShell>
   );
@@ -362,12 +355,18 @@ export function Profile() {
 
 export function Projects() {
   const [q, setQ] = useState("");
-  const [liveProjects, setLiveProjects] = useState(null);
+  const [liveProjects, setLiveProjects] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [category, setCategory] = useState("all");
+  const [appliedCategory, setAppliedCategory] = useState("all");
+  const [sort, setSort] = useState("recent");
+  const [error, setError] = useState("");
   useEffect(() => {
-    apiRequest("projects").then((result) => setLiveProjects(result.data)).catch(() => {});
+    Promise.all([apiRequest("projects"), apiRequest("categories")]).then(([projectResponse, categoryResponse]) => {
+      setLiveProjects(projectResponse.data); setCategories(categoryResponse.data);
+    }).catch((requestError) => setError(requestError.message));
   }, []);
-  const projectList = liveProjects || projects;
-  const list = projectList.filter((p) => !q || `${p.title} ${p.summary} ${p.category}`.toLowerCase().includes(q.toLowerCase()));
+  const list = liveProjects.filter((p) => (!q || `${p.title} ${p.summary} ${p.categoryName || p.category}`.toLowerCase().includes(q.toLowerCase())) && (appliedCategory === "all" || p.category === appliedCategory)).sort((a, b) => sort === "budget" ? Number(b.maxBudget) - Number(a.maxBudget) : new Date(b.createdAt) - new Date(a.createdAt));
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -379,19 +378,21 @@ export function Projects() {
       <div className="wrap page-body two">
         <aside className="filters">
           <h2>Filters</h2>
-          <label className="field"><span>Category</span><select className="control" defaultValue="all"><option value="all">All categories</option>{categories.map((c) => <option key={c.id}>{c.name}</option>)}</select></label>
+          <label className="field"><span>Category</span><select className="control" value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">All categories</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <label className="field"><span>Budget type</span><select className="control"><option>Fixed price or hourly</option><option>Fixed price</option><option>Hourly</option></select></label>
           <label className="field"><span>Budget range</span><select className="control"><option>$250 to $1,200</option><option>Any budget</option></select></label>
           <label className="field"><span>Experience level</span><select className="control"><option>Intermediate or expert</option><option>Any experience</option></select></label>
           <label className="field"><span>Duration</span><select className="control"><option>Under 1 month</option><option>Any duration</option></select></label>
-          <div className="row"><button className="btn btn-primary" type="button">Apply filters</button><button className="btn btn-text" type="button" onClick={() => setQ("")}>Clear</button></div>
+          <div className="row"><button className="btn btn-primary" type="button" onClick={() => setAppliedCategory(category)}>Apply filters</button><button className="btn btn-text" type="button" onClick={() => { setQ(""); setCategory("all"); setAppliedCategory("all"); }}>Clear</button></div>
         </aside>
         <div className="stack">
           <div className="spread">
-            <div><strong>{list.length} matching projects</strong><p className="small muted">Sort by: Most recent</p></div>
-            <button className="btn btn-secondary" type="button">Change sort</button>
+            <div><strong>{list.length} matching projects</strong><p className="small muted">Sort by: {sort === "recent" ? "Most recent" : "Highest budget"}</p></div>
+            <select className="control" aria-label="Sort projects" value={sort} onChange={(event) => setSort(event.target.value)}><option value="recent">Most recent</option><option value="budget">Highest budget</option></select>
           </div>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}
           {list.map((p) => <ProjectRow key={p.slug || p.id} project={p} />)}
+          {!error && list.length === 0 ? <p className="panel">No open projects match your search.</p> : null}
           <Link to="/freelancer/saved">View saved projects</Link>
           <Pager />
         </div>
@@ -403,68 +404,55 @@ export function Projects() {
 export function ProjectDetail() {
   const { id } = useParams();
   const [liveProject, setLiveProject] = useState(null);
+  const [error, setError] = useState("");
+  const [relatedProjects, setRelatedProjects] = useState([]);
   useEffect(() => {
-    apiRequest("projects", { params: { slug: id } }).then((result) => setLiveProject(result.data[0] || null)).catch(() => {});
+    Promise.all([apiRequest("projects", { params: { slug: id } }), apiRequest("projects")]).then(([result, allProjects]) => {
+      setLiveProject(result.data[0] || null); setRelatedProjects(allProjects.data.filter((item) => item.slug !== id).slice(0, 3));
+      if (!result.data[0]) setError("Project not found or no longer open.");
+    }).catch((requestError) => setError(requestError.message));
   }, [id]);
-  const p = liveProject || projects.find((item) => item.id === id) || projects[0];
   const { saved, toggleSave } = useJobex();
-  const projectSlug = p.slug || p.id;
-  const shopify = projectSlug === "shopify-redesign";
-  const related = projects.filter((item) => item.id !== projectSlug && item.id !== "fintech-identity").slice(0, 3);
+  const p = liveProject;
+  if (!p) return <PublicShell><div className="wrap page-body"><p className={error ? "field-error" : "hint"}>{error || "Loading project…"}</p><Link to="/projects">Back to projects</Link></div></PublicShell>;
+  const projectSlug = p.slug;
   return (
     <PublicShell>
       <div className="wrap page-intro">
-        <p className="eyebrow">Browse projects / {categoryName(p.category)}</p>
+        <p className="eyebrow">Browse projects / {p.categoryName || categoryName(p.category)}</p>
         <h1>{p.title}</h1>
-        <p className="lede-soft">{shopify ? "Posted Jun 4 · Open · Cedar & Co." : `${p.status} · ${p.client}`}</p>
+        <p className="lede-soft">{p.status} · {p.client} · Posted {p.createdAt}</p>
       </div>
       <div className="wrap page-body profile-grid">
         <div className="stack">
           <article className="card">
             <h2 style={{ fontSize: 22 }}>Project overview</h2>
-            <p style={{ marginTop: 8 }}>{shopify ? "Cedar & Co. needs to refresh its Shopify storefront. The work focuses on collection browsing, clearer product information, and fewer points of friction on mobile checkout." : p.summary}</p>
+            <p style={{ marginTop: 8 }}>{p.summary}</p>
             <h3 style={{ fontSize: 18, marginTop: 16 }}>Required skills</h3>
-            <div className="chips" style={{ marginTop: 8 }}>{(shopify ? ["Shopify", "Liquid", "Responsive development"] : p.skills).map((s) => <span key={s} className="chip">{s}</span>)}</div>
-            {shopify ? (
-              <>
-                <h3 style={{ fontSize: 18, marginTop: 16 }}>Deliverables</h3>
-                <ol>
-                  <li>Store audit and revised collection structure.</li>
-                  <li>Updated product and collection templates in a staging theme.</li>
-                  <li>Mobile checkout QA and a short handoff guide.</li>
-                </ol>
-                <h3 style={{ fontSize: 18 }}>Timeline</h3>
-                <p>Jun 8–29 · 3 weeks</p>
-                <p className="muted">Week 1 audit and structure · Week 2 theme build · Week 3 QA and handoff</p>
-              </>
-            ) : null}
+            <div className="chips" style={{ marginTop: 8 }}>{(p.skills || []).map((s) => <span key={s} className="chip">{s}</span>)}</div>
+            <h3 style={{ fontSize: 18, marginTop: 16 }}>Timeline</h3><p>{p.timing || `${p.durationDays} days`} · {p.place || "Remote"}</p>
           </article>
           <div>
             <h2 style={{ fontSize: 28 }}>Related projects</h2>
             <p className="muted">Continue exploring open briefs.</p>
-            <div className="project-grid">{related.map((item) => (
+            <div className="project-grid">{relatedProjects.map((item) => (
               <article key={item.id} className="project-card">
-                <span className="small muted">{categoryName(item.category)} · {item.status}</span>
+                <span className="small muted">{item.categoryName || categoryName(item.category)} · {item.status}</span>
                 <strong>{item.title}</strong>
                 <span className="muted">{item.summary}</span>
                 <div className="meta-row"><span>{item.budget}</span><Link to={`/projects/${item.slug || item.id}`}>View project</Link></div>
               </article>
-            ))}</div>
+              ))}{relatedProjects.length === 0 ? <p className="hint">No related open projects.</p> : null}</div>
           </div>
         </div>
         <aside className="stack">
           <article className="card stack">
             <h2 style={{ fontSize: 28 }}>{p.budget}</h2>
-            <p className="muted">{shopify ? "Fixed-price estimate · Intermediate to expert" : `${p.timing} · ${p.place}`}</p>
-            <Link className="btn btn-primary" to={`/freelancer/proposals/new?project=${p.id}`}>Submit proposal</Link>
-            <button className="btn btn-secondary" type="button" onClick={() => toggleSave("projects", p.id)}>{saved.projects.includes(p.id) ? "Saved" : "Save project"}</button>
+            <p className="muted">{p.timing || `${p.durationDays || "—"} days`} · {p.place || "Remote"}</p>
+            <Link className="btn btn-primary" to={`/freelancer/proposals/new?project=${projectSlug}`}>Submit proposal</Link>
+            <button className="btn btn-secondary" type="button" onClick={() => toggleSave("projects", projectSlug)}>{saved.projects.includes(projectSlug) ? "Saved" : "Save project"}</button>
           </article>
-          {shopify ? (
-            <article className="card">
-              <h2 style={{ fontSize: 18 }}>About the client</h2>
-              <p style={{ marginTop: 8 }}><strong>Samira Saleh</strong><br />Cedar & Co. · Verified account<br />Retail business · 3 projects completed on JOBEX</p>
-            </article>
-          ) : null}
+          <article className="card"><h2 style={{ fontSize: 18 }}>About the client</h2><p style={{ marginTop: 8 }}><strong>{p.client}</strong><br />Client account</p></article>
         </aside>
       </div>
     </PublicShell>
@@ -473,7 +461,10 @@ export function ProjectDetail() {
 
 export function Categories() {
   const [q, setQ] = useState("");
-  const list = categories.filter((c) => !q || `${c.name} ${c.blurb}`.toLowerCase().includes(q.toLowerCase()));
+  const [liveCategories, setLiveCategories] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => { apiRequest("categories").then(({ data }) => setLiveCategories(data)).catch((requestError) => setError(requestError.message)); }, []);
+  const list = liveCategories.filter((c) => !q || `${c.name} ${c.blurb}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -493,6 +484,7 @@ export function Categories() {
               <Link to={`/categories/${c.id}`}>Explore category</Link>
             </article>
           ))}
+          {list.length === 0 ? <p className="hint">{error || "No categories match your search."}</p> : null}
         </div>
         <h2 style={{ marginTop: 36 }}>Popular services</h2>
         <p className="muted">Start with a specific need.</p>
@@ -514,31 +506,27 @@ export function Categories() {
 
 export function Category() {
   const { id } = useParams();
-  const c = categories.find((item) => item.id === id) || categories[1];
-  const people = c.id === "web" ? [freelancers.find((f) => f.id === "omar")] : freelancers.filter((f) => f.category === c.id);
-  const briefs = projects.filter((p) => p.category === c.id && p.id !== "fintech-identity");
+  const [liveData, setLiveData] = useState({ categories: [], people: [], projects: [] });
+  const [error, setError] = useState("");
   const [q, setQ] = useState("");
+  useEffect(() => { Promise.all([apiRequest("categories"), apiRequest("freelancers", { params: { category: id } }), apiRequest("projects")]).then(([cats, talent, briefs]) => setLiveData({ categories: cats.data, people: talent.data, projects: briefs.data })).catch((requestError) => setError(requestError.message)); }, [id]);
+  const c = liveData.categories.find((item) => item.id === id);
+  const people = liveData.people.filter((person) => !q || `${person.name} ${person.role} ${(person.skills || []).join(" ")}`.toLowerCase().includes(q.toLowerCase()));
+  const briefs = liveData.projects.filter((project) => project.category === id && (!q || `${project.title} ${project.summary} ${(project.skills || []).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  if (!c) return <PublicShell><div className="wrap page-body"><p className={error ? "field-error" : "hint"}>{error || "Loading category or category not found."}</p><Link to="/categories">All categories</Link></div></PublicShell>;
   return (
     <PublicShell>
       <div className="wrap page-intro">
         <p className="eyebrow">Service categories / {c.name}</p>
         <h1>{c.name}</h1>
-        <p className="lede-soft">{c.id === "web" ? "Find developers and projects for storefronts, content sites, and web apps." : c.blurb}</p>
+        <p className="lede-soft">{c.blurb}</p>
         <div style={{ marginTop: 16 }}><SearchBox value={q} onChange={setQ} placeholder={`Search within ${c.name.toLowerCase()}`} /></div>
       </div>
       <div className="wrap page-body two">
-        <aside className="filters">
-          <h2>Filters</h2>
-          <label className="field"><span>Specialization</span><select className="control"><option>{c.id === "web" ? "E-commerce" : c.name}</option></select></label>
-          <label className="field"><span>Related skill</span><select className="control"><option>{c.id === "web" ? "Shopify" : c.blurb.split(",")[0]}</option></select></label>
-          <label className="field"><span>Availability</span><select className="control"><option>Within 2 weeks</option></select></label>
-          <label className="field"><span>Budget</span><select className="control"><option>$250–$1,200</option></select></label>
-          <div className="row"><button className="btn btn-primary" type="button">Apply filters</button><button className="btn btn-text" type="button">Clear</button></div>
-        </aside>
         <div className="stack">
           <div>
             <strong>Related skills</strong>
-            <div className="chips" style={{ marginTop: 8 }}>{(c.id === "web" ? ["Shopify", "Liquid", "React", "Node.js", "CMS", "Responsive development"] : c.blurb.split(",")).map((s) => <span key={s} className="chip">{s.trim()}</span>)}</div>
+            <div className="chips" style={{ marginTop: 8 }}>{[...new Set(people.flatMap((person) => person.skills || []))].map((s) => <span key={s} className="chip">{s}</span>)}</div>
           </div>
           <h2 style={{ fontSize: 24 }}>Specialized freelancers</h2>
           {people.map((f) => (
@@ -558,10 +546,12 @@ export function Category() {
               </div>
             </article>
           ))}
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{people.length === 0 ? <p className="hint">No freelancers match this category and search.</p> : null}
           <h2 style={{ fontSize: 24 }}>Relevant projects</h2>
           {briefs.map((p) => <ProjectRow key={p.id} project={p} />)}
+          {briefs.length === 0 ? <p className="hint">No open projects match this category and search.</p> : null}
           <div className="row">
-            <Link className="btn btn-ghost" style={{ color: "var(--night)", border: "1px solid var(--stone)" }} to={`/projects?category=${c.id}`}>Browse all web projects</Link>
+            <Link className="btn btn-ghost" style={{ color: "var(--night)", border: "1px solid var(--stone)" }} to={`/projects?category=${c.id}`}>Browse projects in {c.name}</Link>
             <Link className="btn btn-ghost" style={{ color: "var(--night)", border: "1px solid var(--stone)" }} to={`/talent?category=${c.id}`}>Find more developers</Link>
           </div>
         </div>
@@ -572,14 +562,20 @@ export function Category() {
 
 export function SearchPage() {
   const params = new URLSearchParams(window.location.search);
-  const initial = params.get("q") ?? "Shopify";
+  const initial = params.get("q") || "Shopify";
   const [q, setQ] = useState(initial);
   const [tab, setTab] = useState("all");
   const needle = q.trim().toLowerCase();
-  const people = freelancers.filter((f) => !needle || `${f.name} ${f.role} ${f.skills.join(" ")}`.toLowerCase().includes(needle) || needle === "shopify");
-  const briefs = projects.filter((p) => p.id !== "fintech-identity" && (!needle || `${p.title} ${p.summary}`.toLowerCase().includes(needle) || needle === "shopify"));
-  const shownPeople = needle === "shopify" || needle === "" ? [freelancers.find((f) => f.id === "omar")] : people;
-  const shownBriefs = needle === "shopify" || needle === "" ? [projects.find((p) => p.id === "shopify-redesign")] : briefs;
+  const [liveResults, setLiveResults] = useState({ people: [], projects: [], categories: [] });
+  const [error, setError] = useState("");
+  useEffect(() => { Promise.all([apiRequest("freelancers"), apiRequest("projects"), apiRequest("categories")]).then(([peopleResponse, projectResponse, categoryResponse]) => setLiveResults({ people: peopleResponse.data, projects: projectResponse.data, categories: categoryResponse.data })).catch((requestError) => setError(requestError.message)); }, []);
+  const sourcePeople = liveResults.people;
+  const sourceProjects = liveResults.projects;
+  const people = sourcePeople.filter((f) => !needle || `${f.name} ${f.role} ${f.skills.join(" ")}`.toLowerCase().includes(needle));
+  const briefs = sourceProjects.filter((p) => !needle || `${p.title} ${p.summary} ${p.categoryName || p.category}`.toLowerCase().includes(needle));
+  const shownPeople = people;
+  const shownBriefs = briefs;
+  const matchedCategories = liveResults.categories.filter((category) => !needle || `${category.name} ${category.blurb}`.toLowerCase().includes(needle));
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -591,43 +587,42 @@ export function SearchPage() {
       <div className="wrap page-body two">
         <div className="stack">
           <div className="chips">
-            {[["all", "All results"], ["people", "Freelancers 18"], ["projects", "Projects 24"], ["categories", "Categories 2"]].map(([id, label]) => (
+            {[ ["all", "All results"], ["people", `Freelancers ${people.length}`], ["projects", `Projects ${briefs.length}`], ["categories", `Categories ${matchedCategories.length}`]].map(([id, label]) => (
               <button key={id} className="chip" type="button" onClick={() => setTab(id)} style={tab === id ? { background: "var(--night)", color: "white" } : undefined}>{label}</button>
             ))}
           </div>
           {tab !== "projects" && tab !== "categories" ? (
             <div>
-              <div className="spread"><strong>Freelancers</strong><span className="muted">{shownPeople.length === 1 && (needle === "shopify" || !needle) ? "18 matches" : `${shownPeople.length} matches`}</span></div>
+              <div className="spread"><strong>Freelancers</strong><span className="muted">{shownPeople.length} matches</span></div>
               {shownPeople.map((f) => (
                 <article key={f.id} className="person-row" style={{ marginTop: 10 }}>
                   <div className="person">
-                    <img className="portrait" src={f.photo} alt="" />
+                    <img className="portrait" src={f.photo || "/images/avatar-omar.png"} alt="" />
                     <div><strong>{f.name}</strong><p className="muted">{f.role}</p><p>★ {f.rating} ({f.reviews} reviews) · ${f.rate}/hr · {f.availability}</p></div>
                   </div>
                   <div className="chips">{f.skills.map((s) => <span key={s} className="chip">{s}</span>)}</div>
-                  <div className="row"><Link to={`/talent/${f.id}`}>View profile</Link><span className="btn btn-secondary" style={{ height: 36 }}>Shortlisted</span></div>
+                  <div className="row"><Link to={`/talent/${f.id}`}>View profile</Link></div>
                 </article>
               ))}
             </div>
           ) : null}
           {tab !== "people" && tab !== "categories" ? (
             <div>
-              <div className="spread"><strong>Projects</strong><span className="muted">{needle === "shopify" || !needle ? "24 matches" : `${shownBriefs.length} matches`}</span></div>
+              <div className="spread"><strong>Projects</strong><span className="muted">{shownBriefs.length} matches</span></div>
               <div className="stack" style={{ marginTop: 10 }}>{shownBriefs.map((p) => <ProjectRow key={p.id} project={p} />)}</div>
             </div>
           ) : null}
           {tab === "categories" ? (
             <div className="stack">
-              <Link className="card" to="/categories/web"><strong>Web development</strong><p className="muted">Shopify, CMS, integrations</p></Link>
-              <Link className="card" to="/categories/marketing"><strong>Digital marketing</strong><p className="muted">E-commerce SEO and email campaigns</p></Link>
+              {matchedCategories.map((category) => <Link className="card" key={category.id} to={`/categories/${category.id}`}><strong>{category.name}</strong><p className="muted">{category.blurb}</p></Link>)}
             </div>
           ) : null}
         </div>
         <aside className="card">
           <h2 style={{ fontSize: 20 }}>Service categories</h2>
-          <p style={{ marginTop: 12 }}><Link to="/categories/web"><strong>Web development</strong></Link><br /><span className="muted">Shopify, CMS, integrations</span></p>
-          <p style={{ marginTop: 12 }}><Link to="/categories/marketing"><strong>Digital marketing</strong></Link><br /><span className="muted">E-commerce SEO and email campaigns</span></p>
+          {matchedCategories.slice(0, 5).map((category) => <p key={category.id} style={{ marginTop: 12 }}><Link to={`/categories/${category.id}`}><strong>{category.name}</strong></Link><br /><span className="muted">{category.blurb}</span></p>)}
           <Link to="/categories">View categories</Link>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}
         </aside>
       </div>
     </PublicShell>
@@ -822,7 +817,7 @@ export function HelpArticle() {
           <Link className="chip" to="/help">Back to help center</Link>
         </aside>
         <div className="stack">
-          <article className="card" id="before"><h2 style={{ fontSize: 22 }}>Before funding</h2><p style={{ marginTop: 8 }}>Check that the deliverable, deadline, and amount match your contract. For Cedar & Co., Theme build is a $500 milestone due Jun 22.</p></article>
+          <article className="card" id="before"><h2 style={{ fontSize: 22 }}>Before funding</h2><p style={{ marginTop: 8 }}>Check that the deliverable, deadline, and amount match your contract. Open the active project workspace and confirm the next milestone before recording a payment.</p></article>
           <article className="card" id="fund"><h2 style={{ fontSize: 22 }}>Fund the milestone</h2><p style={{ marginTop: 8 }}>Open Milestones in the project workspace, select the milestone, and review the payment amount. The milestone shows Funded once payment is confirmed.</p></article>
           <article className="card" id="review"><h2 style={{ fontSize: 22 }}>Review submitted work</h2><p style={{ marginTop: 8 }}>Check the files and notes against the agreed scope. If a change is needed, specify the affected deliverable and what needs to be revised.</p></article>
           <article className="card" id="approve"><h2 style={{ fontSize: 22 }}>Approve and release payment</h2><p style={{ marginTop: 8 }}>Approve only after reviewing the work. JOBEX marks the milestone approved and releases the payment. Open Client Payments for the transaction and invoice.</p></article>
@@ -845,7 +840,26 @@ export function HelpArticle() {
 }
 
 export function Contact() {
+  const { user } = useJobex();
   const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const [reference, setReference] = useState("");
+  async function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setError("");
+    try {
+      const result = await apiRequest("contact", { method: "POST", body: {
+        name: form.get("name"),
+        email: form.get("email"),
+        category: form.get("category"),
+        subject: form.get("subject"),
+        message: form.get("message")
+      } });
+      setReference(String(result.id));
+      setSent(true);
+    } catch (requestError) { setError(requestError.message); }
+  }
   return (
     <PublicShell>
       <div className="wrap page-intro">
@@ -856,23 +870,24 @@ export function Contact() {
       <div className="wrap page-body profile-grid">
         {sent ? (
           <article className="card">
-            <p className="eyebrow">Confirmation preview</p>
+            <p className="eyebrow">Saved inquiry</p>
             <h2>Inquiry received</h2>
-            <p className="muted" style={{ marginTop: 8 }}>You’ll receive an email at samira@cedar.example with your reference number and next steps.</p>
+            <p className="muted" style={{ marginTop: 8 }}>Your message was stored in the database. Reference #{reference}.</p>
             <Link to="/help">Return to help center</Link>
           </article>
         ) : (
-          <form className="card stack" onSubmit={(e) => { e.preventDefault(); setSent(true); }}>
+          <form className="card stack" onSubmit={submit}>
             <h2 style={{ fontSize: 22 }}>Send a support inquiry</h2>
             <div className="split">
-              <label className="field"><span>Name</span><input className="control" defaultValue="Samira Saleh" required /></label>
-              <label className="field"><span>Email</span><input className="control" type="email" defaultValue="samira@cedar.example" required /></label>
+              <label className="field"><span>Name</span><input className="control" name="name" defaultValue={user?.name || ""} required /></label>
+              <label className="field"><span>Email</span><input className="control" name="email" type="email" defaultValue={user?.email || ""} required /></label>
             </div>
             <label className="field"><span>Inquiry category</span>
-              <select className="control" defaultValue="project"><option value="project">Project or milestone support</option><option>Account</option><option>Payments</option></select>
+              <select className="control" name="category" defaultValue="project"><option value="project">Project or milestone support</option><option value="account">Account</option><option value="payments">Payments</option></select>
             </label>
-            <label className="field"><span>Subject</span><input className="control" defaultValue="Milestone funding confirmation" required /></label>
-            <label className="field"><span>Message</span><textarea className="control" defaultValue="I funded Theme build for the Shopify storefront redesign. Where can I download the funding receipt?" required /></label>
+            <label className="field"><span>Subject</span><input className="control" name="subject" required /></label>
+            <label className="field"><span>Message</span><textarea className="control" name="message" required /></label>
+            {error ? <p className="field-error" role="alert">{error}</p> : null}
             <button className="btn btn-primary" type="submit">Send inquiry</button>
           </form>
         )}
@@ -882,12 +897,6 @@ export function Contact() {
             <p style={{ marginTop: 8 }}><strong>Email</strong><br />support@jobex.example</p>
             <p style={{ marginTop: 8 }}><strong>Support hours</strong><br />Mon–Fri · 09:00–17:00 UTC</p>
             <p style={{ marginTop: 8 }}><strong>Project disputes</strong><br />Use the Resolution Center for work already in progress. <Link to="/resolution">Open</Link></p>
-          </article>
-          <article className="card">
-            <p className="eyebrow">Confirmation preview</p>
-            <h2 style={{ fontSize: 22 }}>Inquiry received</h2>
-            <p className="muted" style={{ margin: "8px 0" }}>You’ll receive an email at samira@cedar.example with your reference number and next steps.</p>
-            <Link className="chip" to="/help">Return to help center</Link>
           </article>
         </aside>
       </div>

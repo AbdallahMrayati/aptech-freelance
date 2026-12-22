@@ -45,6 +45,13 @@ export function JobexProvider({ children }) {
     });
   }, []);
   useEffect(() => {
+    if (!user || !localStorage.getItem("jobex-token")) return;
+    apiRequest("saved").then(({ data }) => setSaved({
+      people: data.filter((item) => item.type === "freelancer").map((item) => item.slug),
+      projects: data.filter((item) => item.type === "project").map((item) => item.slug)
+    })).catch(() => {});
+  }, [user]);
+  useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
     localStorage.setItem("jobex-lang", lang);
@@ -64,10 +71,21 @@ export function JobexProvider({ children }) {
       setUser(null);
     },
     saved,
-    toggleSave: (kind, id) => setSaved((prev) => {
-      const list = prev[kind].includes(id) ? prev[kind].filter((x) => x !== id) : [...prev[kind], id];
-      return { ...prev, [kind]: list };
-    })
+    toggleSave: (kind, id) => {
+      const alreadySaved = saved[kind].includes(id);
+      setSaved((prev) => ({
+        ...prev,
+        [kind]: alreadySaved ? prev[kind].filter((x) => x !== id) : [...prev[kind], id]
+      }));
+      if (localStorage.getItem("jobex-token")) {
+        const type = kind === "people" ? "freelancer" : "project";
+        void apiRequest("saved", {
+          method: alreadySaved ? "DELETE" : "POST",
+          params: { type, slug: id },
+          body: { type, slug: id }
+        }).catch(() => {});
+      }
+    }
   }), [lang, user, saved]);
 
   return <JobexContext.Provider value={api}>{children}</JobexContext.Provider>;
@@ -86,7 +104,7 @@ export function Logo({ stacked = false }) {
 }
 
 export function PublicHeader() {
-  const { user } = useJobex();
+  const { user, signOut } = useJobex();
   return (
     <header className="site-header">
       <div className="wrap">
@@ -99,6 +117,7 @@ export function PublicHeader() {
         <div className="header-actions">
           <NavLink className="header-link" to="/search">Search</NavLink>
           {user ? <NavLink className="header-link" to={user.role === "freelancer" ? "/freelancer" : "/client"}>{user.name}</NavLink> : <NavLink className="header-link" to="/sign-in">Sign in</NavLink>}
+          {user ? <button className="header-link" type="button" onClick={signOut}>Sign out</button> : null}
           <NavLink className="btn btn-primary" to="/client/post">Post a project</NavLink>
         </div>
       </div>

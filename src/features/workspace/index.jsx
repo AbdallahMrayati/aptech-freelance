@@ -1,17 +1,16 @@
-import { useState } from "react";
-import { Link, NavLink } from "react-router-dom";
-import { Logo } from "../../shared/ui";
-
-const BASE = "/work/shopify-redesign";
+import { useEffect, useState } from "react";
+import { Link, NavLink, useParams } from "react-router-dom";
+import { apiRequest } from "../../api";
+import { Logo, useJobex } from "../../shared/ui";
 
 const NAV = [
-  [`${BASE}`, "Overview", "overview"],
-  [`${BASE}/milestones`, "Milestones", "milestones"],
-  [`${BASE}/messages`, "Messages", "messages"],
+  ["", "Overview", "overview"],
+  ["/milestones", "Milestones", "milestones"],
+  ["/messages", "Messages", "messages"],
   ["/notifications", "Notifications", "notifications"],
-  [`${BASE}/files`, "Shared files", "files"],
-  [`${BASE}/delivery`, "Delivery", "delivery"],
-  [`${BASE}/reviews`, "Reviews & feedback", "reviews"],
+  ["/files", "Shared files", "files"],
+  ["/delivery", "Delivery", "delivery"],
+  ["/reviews", "Reviews & feedback", "reviews"],
   ["/resolution", "Resolution center", "resolution"]
 ];
 
@@ -37,33 +36,39 @@ function Ico({ name }) {
 }
 
 export function ProjectShell({ children, active, role = "client" }) {
-  const person = role === "freelancer" ? "Omar Nasser" : "Samira Saleh";
-  const back = role === "freelancer" ? ["/freelancer", "Freelancer workspace"] : ["/client", "Client workspace"];
+  const { id } = useParams();
+  const { user, signOut } = useJobex();
+  const effectiveRole = user?.role || role;
+  const person = user?.name || "Account";
+  const back = effectiveRole === "freelancer" ? ["/freelancer", "Freelancer workspace"] : ["/client", "Client workspace"];
+  const projectPath = id && !id.startsWith("case-") ? `/work/${id}` : "/client";
   return (
     <div className="ws">
       <header className="ws-bar">
         <div className="ws-brand">
           <Logo />
-          <span className="crumb">Project workspace <i>›</i> Cedar & Co.</span>
+          <span className="crumb">Project workspace <i>›</i> {id || "Selected project"}</span>
         </div>
         <div className="ws-tools">
-          <Link to={`${BASE}/messages`}><Ico name="messages" /> Messages</Link>
+          <Link to={`${projectPath}/messages`}><Ico name="messages" /> Messages</Link>
           <Link to="/notifications"><Ico name="notifications" /> Notifications</Link>
           <span className="who"><i className="who-icon"><Ico name="person" /></i> {person}</span>
+          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
         </div>
       </header>
       <aside className="ws-side">
         <p className="eyebrow">Project workspace</p>
-        <p className="proj-name">Shopify storefront redesign</p>
+        <p className="proj-name">{id && !id.startsWith("case-") ? id.replaceAll("-", " ") : "Project workspace"}</p>
         <nav>
           {NAV.map(([to, label, key]) => (
-            <NavLink key={to} to={to} end={to === BASE} className={key === active ? "active" : ""}>
+            <NavLink key={label} to={to.startsWith("/") && !to.startsWith("/work") && (to === "/notifications" || to === "/resolution") ? to : `${projectPath}${to}`} end={to === ""} className={key === active ? "active" : ""}>
               <Ico name={key} /> {label} {key === active ? <b className="nav-dot" /> : null}
             </NavLink>
           ))}
         </nav>
         <Link className="back-link" to={back[0]}><Ico name="back" /> {back[1]}</Link>
         <NavLink to="/settings" className="settings-link"><Ico name="settings" /> Settings</NavLink>
+        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>
@@ -84,45 +89,60 @@ function Head({ kicker, title, lede, action }) {
 }
 
 export function ProjectWorkspace() {
+  const { id = "shopify-redesign" } = useParams();
+  const { user } = useJobex();
+  const [contract, setContract] = useState(null);
+  const [steps, setSteps] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([apiRequest("contracts"), apiRequest("steps", { params: { project: id } }), apiRequest("messages", { params: { project: id } })])
+      .then(([contractResponse, stepResponse, messageResponse]) => {
+        setContract(contractResponse.data.find((item) => item.projectSlug === id) || null);
+        setSteps(stepResponse.data); setMessages(messageResponse.data);
+      })
+      .catch((requestError) => setError(requestError.message));
+  }, [id]);
+  const title = contract?.projectTitle || "Project workspace";
+  const nextStep = steps.find((step) => !["completed"].includes(step.status));
   return (
-    <ProjectShell active="overview">
-      <Head kicker="Project workspace / Overview" title="Shopify storefront redesign" lede="Cedar & Co. with Omar Nasser · In progress · Jun 8–29" action={<Link className="btn btn-night" to={`${BASE}/messages`}>Message Omar</Link>} />
+    <ProjectShell active="overview" role={user?.role === "freelancer" ? "freelancer" : "client"}>
+      <Head kicker="Project workspace / Overview" title={title} lede={contract ? `${contract.status} · ${contract.startedAt || "Start date not set"} · $${Number(contract.amount).toFixed(2)} contract` : "No contract is available for this account and project."} action={<Link className="btn btn-night" to={`/work/${id}/messages`}>Project messages</Link>} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <article className="attn">
         <div className="attn-row">
           <div>
-            <p>Next checkpoint · Milestone 2 of 3</p>
-            <h2>Theme build</h2>
-            <p>Due Jun 22 · $500 funded · Omar is preparing the staging theme.</p>
+            <p>{nextStep ? `Next milestone · ${steps.indexOf(nextStep) + 1} of ${steps.length}` : "No outstanding milestone"}</p>
+            <h2>{nextStep?.title || (contract?.status === "completed" ? "Contract completed" : "No milestone available")}</h2>
+            <p>{nextStep ? `${nextStep.status} · Due ${nextStep.dueDate || "not set"} · $${Number(nextStep.amount).toFixed(2)} allocated` : "Add milestones to this active contract to track progress."}</p>
           </div>
-          <Link className="btn btn-primary" to={`${BASE}/milestones/theme`}>Open milestone</Link>
+          {nextStep ? <Link className="btn btn-primary" to={`/work/${id}/milestones/${nextStep.id}`}>Open milestone</Link> : <Link className="btn btn-primary" to={`/work/${id}/milestones`}>View milestones</Link>}
         </div>
-        <div className="fund-bar"><i /><i /><i /></div>
-        <div className="fund-legend"><span><b className="ok" />01 Approved</span><span><b className="amber" />02 In progress</span><span><b />03 Upcoming</span></div>
+        <div className="fund-bar">{steps.map((step) => <i key={step.id} className={step.status === "completed" ? "ok" : step.status === "inProgress" || step.status === "submitted" ? "amber" : ""} />)}</div>
+        <div className="fund-legend">{steps.map((step, index) => <span key={step.id}><b className={step.status === "completed" ? "ok" : step.status === "inProgress" || step.status === "submitted" ? "amber" : ""} />{String(index + 1).padStart(2, "0")} {step.title} · {step.status}</span>)}</div>
       </article>
       <div className="brief-layout" style={{ marginTop: 14 }}>
         <div className="stack">
           <article className="panel">
             <h2>Project timeline</h2>
-            <div className="mile"><strong>01 Audit & structure</strong><p className="hint">Jun 12 · $250 · Approved — Store audit, content map, and collection structure.</p></div>
-            <div className="mile spread"><div><strong>02 Theme build</strong><p className="hint">Jun 22 · $500 · In progress — Updated Shopify product and collection templates.</p></div><Link to={`${BASE}/milestones/theme`}>Open</Link></div>
-            <div className="mile"><strong>03 QA & handoff</strong><p className="hint">Jun 29 · $250 · Upcoming — Mobile checkout QA, issue fixes, and a handoff guide.</p></div>
+            {steps.map((step, index) => <div className="mile spread" key={step.id}><div><strong>{String(index + 1).padStart(2, "0")} {step.title}</strong><p className="hint">{step.dueDate || "No due date"} · ${Number(step.amount).toFixed(2)} allocated · {step.status}</p><p>{step.description}</p></div><Link to={`/work/${id}/milestones/${step.id}`}>Open</Link></div>)}
+            {steps.length === 0 ? <p className="hint">No milestones saved yet.</p> : null}
           </article>
           <article className="panel">
-            <h2>Recent activity</h2>
-            <div className="mile spread"><div><strong>Jun 14 · Omar added a preview</strong><p className="hint">Collection templates v2 shared in project files.</p></div><Link to={`${BASE}/files`}>View files</Link></div>
-            <div className="mile spread"><div><strong>Jun 12 · Samira approved the audit</strong><p className="hint">The $250 milestone payment was released.</p></div><Link to={`${BASE}/milestones/audit`}>View milestone</Link></div>
+            <h2>Recent messages</h2>
+            {messages.slice(-3).reverse().map((message) => <div className="mile" key={message.id}><strong>{message.senderName} · {message.sentAt}</strong><p>{message.body}</p></div>)}
+            {messages.length === 0 ? <p className="hint">No messages have been recorded.</p> : null}
           </article>
         </div>
         <div className="brief-side">
           <article className="panel">
             <h2>Participants</h2>
-            <div className="mile"><strong>Samira Saleh</strong><p className="hint">Client · Cedar & Co.</p></div>
-            <div className="mile"><strong>Omar Nasser</strong><p className="hint">Freelancer · Full-stack developer</p></div>
+            <div className="mile"><strong>{user?.role === "freelancer" ? contract?.clientName || "Client" : contract?.freelancerName || "Freelancer"}</strong><p className="hint">Project participant</p></div>
+            <div className="mile"><strong>{user?.name || "Signed-in user"}</strong><p className="hint">{user?.role || "Account"}</p></div>
           </article>
           <article className="panel">
             <h2>Shared files</h2>
-            <div className="mile spread"><div><strong>Collection templates v2</strong><p className="hint">Theme files · Updated Jun 14</p></div><Link to={`${BASE}/files`}>Open</Link></div>
-            <div className="mile spread"><div><strong>Store audit notes</strong><p className="hint">Planning · Updated Jun 12</p></div><Link to={`${BASE}/files`}>Open</Link></div>
+            <p className="hint">No file-storage service is configured, so no project attachments are available.</p><Link to={`/work/${id}/files`}>View file storage status</Link>
           </article>
         </div>
       </div>
@@ -131,248 +151,273 @@ export function ProjectWorkspace() {
 }
 
 export function ProjectTimeline() {
+  const { id = "shopify-redesign" } = useParams();
+  const [steps, setSteps] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => { apiRequest("steps", { params: { project: id } }).then(({ data }) => setSteps(data)).catch((requestError) => setError(requestError.message)); }, [id]);
+  const completeCount = steps.filter((step) => step.status === "completed").length;
   return (
     <ProjectShell active="overview">
-      <Head kicker="Project workspace / Overview" title="Project Timeline" lede="Shopify storefront redesign · Jun 8–29 · One of three milestones approved." action={<Link className="btn btn-primary" to={`${BASE}/milestones/theme`}>Open current milestone</Link>} />
+      <Head kicker="Project workspace / Overview" title="Project Timeline" lede={`${completeCount} of ${steps.length} milestones completed.`} action={<Link className="btn btn-primary" to={`/work/${id}/milestones`}>Manage milestones</Link>} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <article className="panel">
-        <h2>June delivery plan</h2>
-        <div className="phase-bar"><i className="ok" /><i className="amber" /><i /></div>
-        <div className="fund-legend">
-          <span><strong>Audit & structure</strong><br />Jun 8–12 · Approved</span>
-          <span><strong>Theme build</strong><br />Jun 13–22 · In progress</span>
-          <span><strong>QA & handoff</strong><br />Jun 23–29 · Upcoming</span>
-        </div>
+        <h2>Milestone timeline</h2>
+        <div className="phase-bar">{steps.map((step) => <i key={step.id} className={step.status === "completed" ? "ok" : step.status === "inProgress" || step.status === "submitted" ? "amber" : ""} />)}</div>
+        <div className="fund-legend">{steps.map((step) => <span key={step.id}><strong>{step.title}</strong><br />{step.dueDate || "No due date"} · {step.status} · ${Number(step.amount).toFixed(2)}</span>)}</div>
       </article>
       <div className="brief-layout" style={{ marginTop: 14 }}>
         <article className="panel">
-          <h2>Phases and dependencies</h2>
-          <div className="mile"><strong>01 Audit & structure</strong><p className="hint">Jun 8–12 · Approved · $250</p><p>Review storefront and map collection structure. No dependency.</p></div>
-          <div className="mile"><strong>02 Theme build</strong><p className="hint">Jun 13–22 · In progress · $500</p><p>Build updated product and collection templates. Starts after Audit & structure approval.</p></div>
-          <div className="mile"><strong>03 QA & handoff</strong><p className="hint">Jun 23–29 · Upcoming · $250</p><p>Test mobile checkout and hand off the update guide. Starts after Theme build approval.</p></div>
+          <h2>Milestones</h2>
+          {steps.map((step) => <div className="mile" key={step.id}><strong>{step.title}</strong><p className="hint">{step.dueDate || "No due date"} · {step.status} · ${Number(step.amount).toFixed(2)}</p><p>{step.description}</p></div>)}
+          {steps.length === 0 ? <p className="hint">No milestones saved yet.</p> : null}
         </article>
         <article className="panel">
-          <h2>Next checkpoint · Jun 22</h2>
-          <p>Omar submits the staging theme. After Samira approves it, QA & handoff can start.</p>
-          <Link className="btn btn-primary" to={`${BASE}/messages`}>Message Omar</Link>
+          <h2>Next checkpoint</h2>
+          <p>{steps.find((step) => step.status !== "completed")?.title || "No outstanding milestone."}</p>
+          <Link className="btn btn-primary" to={`/work/${id}/messages`}>Open project messages</Link>
         </article>
       </div>
     </ProjectShell>
   );
 }
 
-const MILESTONES = [
-  ["audit", "01 Audit & structure", "Approved", "Store audit, content map, and collection structure.", "Jun 12 · $250", "View submitted work"],
-  ["theme", "02 Theme build", "In progress", "Updated Shopify product and collection templates.", "Jun 22 · $500", "Review checklist"],
-  ["qa", "03 QA & handoff", "Upcoming", "Mobile checkout QA, issue fixes, and a handoff guide.", "Jun 29 · $250", "View details"]
-];
-
 export function MilestoneManagement() {
-  const [filter, setFilter] = useState("All 3");
-  const rows = MILESTONES.filter((row) => filter.startsWith("All") || row[2] === filter.replace(/ \d$/, ""));
+  const { id = "shopify-redesign" } = useParams();
+  const [rows, setRows] = useState([]);
+  const [filter, setFilter] = useState("All");
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ title: "", description: "", amount: "", dueDate: "" });
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  async function loadSteps() {
+    try { setRows((await apiRequest("steps", { params: { project: id } })).data); setError(""); }
+    catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => { loadSteps(); }, [id]);
+  const statuses = ["All", ...new Set(rows.map((row) => row.status))];
+  const filtered = rows.filter((row) => filter === "All" || row.status === filter);
+  async function addMilestone(event) {
+    event.preventDefault();
+    try {
+      await apiRequest("steps", { method: "POST", body: { projectSlug: id, ...form, amount: Number(form.amount) } });
+      setForm({ title: "", description: "", amount: "", dueDate: "" }); setShowForm(false); setNotice("Milestone saved. This does not fund or process a payment."); setError(""); await loadSteps();
+    } catch (requestError) { setError(requestError.message); setNotice(""); }
+  }
   return (
     <ProjectShell active="milestones">
-      <Head kicker="Project workspace / Milestones" title="Milestone Management" lede="Review deliverables and release payments only after approval." action={<button className="btn btn-primary" type="button">Add milestone</button>} />
+      <Head kicker="Project workspace / Milestones" title="Milestone Management" lede="Track contract milestones. Approving work does not process a payment." action={<button className="btn btn-primary" type="button" onClick={() => setShowForm((open) => !open)}>{showForm ? "Cancel" : "Add milestone"}</button>} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+      {showForm ? <form className="panel" onSubmit={addMilestone}><h2>New milestone</h2><label className="field"><span>Title</span><input className="control" required value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label><label className="field"><span>Description</span><textarea className="control" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label><div className="pair"><label className="field"><span>Amount allocated</span><input className="control" type="number" min="0.01" step="0.01" required value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} /></label><label className="field"><span>Due date</span><input className="control" type="date" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} /></label></div><button className="btn btn-primary" type="submit">Save milestone</button></form> : null}
       <div className="filter-pills">
-        {["All 3", "In progress 1", "Approved 1", "Upcoming 1"].map((label) => (
-          <button key={label} type="button" className={filter === label ? "on" : ""} onClick={() => setFilter(label)}>{label}</button>
+        {statuses.map((status) => (
+          <button key={status} type="button" className={filter === status ? "on" : ""} onClick={() => setFilter(status)}>{status} ({status === "All" ? rows.length : rows.filter((row) => row.status === status).length})</button>
         ))}
       </div>
       <div className="brief-layout">
         <div className="stack">
-          {rows.map((row) => (
-            <article className="panel" key={row[0]}>
-              <div className="spread"><h2>{row[1]}</h2><span className={`tag ${row[2] === "Approved" ? "ok" : row[2] === "In progress" ? "amber" : ""}`}>{row[2]}</span></div>
-              <p>{row[3]}</p>
-              <div className="spread"><span className="hint">{row[4]}</span><Link to={`${BASE}/milestones/${row[0]}`}>{row[5]}</Link></div>
+          {filtered.map((row) => (
+            <article className="panel" key={row.id}>
+              <div className="spread"><h2>{row.title}</h2><span className={`tag ${row.status === "completed" ? "ok" : row.status === "inProgress" || row.status === "submitted" ? "amber" : ""}`}>{row.status}</span></div>
+              <p>{row.description}</p>
+              {row.submissionNotes ? <p><strong>Submission:</strong> {row.submissionNotes}</p> : null}{row.reviewFeedback ? <p><strong>Review feedback:</strong> {row.reviewFeedback}</p> : null}
+              <div className="spread"><span className="hint">{row.dueDate || "No due date"} · ${Number(row.amount).toFixed(2)} allocated</span><Link to={`/work/${id}/milestones/${row.id}`}>View milestone</Link></div>
             </article>
           ))}
+          {filtered.length === 0 ? <p className="panel">No milestones found.</p> : null}
         </div>
         <article className="panel">
-          <span className="tag amber">Funded · $500</span>
-          <h2>Theme build</h2>
-          <p>Omar submits staging links and a template checklist. Samira reviews the files before funds are released.</p>
-          <p className="hint">Freelancer step</p>
-          <Link className="btn btn-night" to={`${BASE}/milestones/theme/submit`}>Submit work</Link>
-          <p className="hint">Client actions after submission</p>
-          <Link className="btn btn-primary" to={`${BASE}/milestones/theme/review`}>Approve & release $500</Link>
-          <Link className="btn btn-night" to={`${BASE}/revisions`}>Request changes</Link>
+          <h2>Milestone workflow</h2>
+          <p>Freelancers can submit notes for review; clients can approve completion or request revisions. No files are uploaded and no payment is released by these actions.</p>
         </article>
       </div>
     </ProjectShell>
   );
 }
 
+function useProjectMilestone() {
+  const { id = "shopify-redesign", mid } = useParams();
+  const [steps, setSteps] = useState([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  async function reload() {
+    setLoading(true);
+    try { setSteps((await apiRequest("steps", { params: { project: id } })).data); setError(""); }
+    catch (requestError) { setError(requestError.message); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { reload(); }, [id]);
+  return { id, mid, step: steps.find((item) => String(item.id) === String(mid)), steps, error, loading, reload };
+}
+
 export function MilestoneDetail() {
+  const { id, step, error, loading } = useProjectMilestone();
+  const { user } = useJobex();
+  const path = `/work/${id}`;
   return (
-    <ProjectShell active="milestones">
-      <Head kicker="Project workspace / Milestones" title="Milestone Details" lede="02 · Theme build · Shopify storefront redesign · $500 funded" action={<Link className="btn btn-primary" to={`${BASE}/milestones/theme/review`}>Open review</Link>} />
+    <ProjectShell active="milestones" role={user?.role === "freelancer" ? "freelancer" : "client"}>
+      <Head kicker="Project workspace / Milestones" title={step?.title || "Milestone Details"} lede={step ? `${step.status} · ${step.dueDate || "No due date"} · $${Number(step.amount).toFixed(2)} allocated` : "Milestone details from the active project."} action={step?.status === "submitted" && user?.role !== "freelancer" ? <Link className="btn btn-primary" to={`${path}/milestones/${step.id}/review`}>Open review</Link> : null} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {loading ? <p className="panel">Loading milestone…</p> : null}
+      {!loading && !step ? <p className="panel">Milestone not found for this project.</p> : null}
+      {step ? <>
       <div className="brief-layout">
         <div className="stack">
           <article className="panel">
-            <span className="tag amber">In progress</span>
-            <h2>Theme build</h2>
-            <p>Omar is updating Shopify product and collection templates. Staging previews should include the agreed filter labels and mobile product pages.</p>
-            <div className="mile"><strong>Due date</strong><p className="hint">Jun 22 · Starts after Audit & structure approval</p></div>
-            <div className="mile"><strong>Deliverables</strong><p className="hint">Updated product template, collection template, and staging preview</p></div>
-            <div className="mile"><strong>Payment</strong><p className="hint">$500 held until client approval</p></div>
-          </article>
-          <article className="panel">
-            <h2>Files and activity</h2>
-            <div className="mile"><strong>Collection templates v2.pdf</strong><p className="hint">Jun 14 · Omar Nasser · 1.8 MB</p></div>
-            <div className="mile"><strong>Jun 12 · Audit approved</strong><p className="hint">Dependency cleared, theme build can start.</p></div>
+            <span className="tag amber">{step.status}</span>
+            <h2>{step.title}</h2>
+            <p>{step.description || "No milestone description provided."}</p>
+            <div className="mile"><strong>Due date</strong><p className="hint">{step.dueDate || "Not set"}</p></div>
+            <div className="mile"><strong>Allocated amount</strong><p className="hint">${Number(step.amount).toFixed(2)} · Payment status: {step.paymentStatus} (approval does not charge or release funds)</p></div>
+            {step.submissionNotes ? <div className="mile"><strong>Submission notes</strong><p>{step.submissionNotes}</p><p className="hint">Submitted {step.submittedAt || ""}</p></div> : null}
+            {step.reviewFeedback ? <div className="mile"><strong>Review feedback</strong><p>{step.reviewFeedback}</p><p className="hint">Reviewed {step.reviewedAt || ""}</p></div> : null}
           </article>
         </div>
         <article className="panel">
-          <h2>Approval checklist</h2>
-          <label className="check"><input type="checkbox" /> Staging link is accessible</label>
-          <label className="check"><input type="checkbox" /> Both templates match the brief</label>
-          <label className="check"><input type="checkbox" /> Mobile layouts pass review</label>
-          <Link className="btn btn-primary" to={`${BASE}/milestones/theme/review`}>Open approval workflow</Link>
-          <Link className="btn btn-night" to={`${BASE}/messages`}>Message Omar</Link>
+          <h2>Available actions</h2>
+          {user?.role === "freelancer" && ["inProgress", "revisionRequested"].includes(step.status) ? <Link className="btn btn-primary" to={`${path}/milestones/${step.id}/submit`}>Submit work notes</Link> : null}
+          {user?.role !== "freelancer" && step.status === "submitted" ? <Link className="btn btn-primary" to={`${path}/milestones/${step.id}/review`}>Review submission</Link> : null}
+          <p className="hint">File uploads and real payment processing are not configured.</p>
+          <Link className="btn btn-night" to={`${path}/messages`}>Open project messages</Link>
         </article>
       </div>
+      </> : null}
     </ProjectShell>
   );
 }
 
 export function SubmitMilestone() {
+  const { id, mid, step, error: loadError, loading, reload } = useProjectMilestone();
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (step?.submissionNotes) setNotes(step.submissionNotes); }, [step]);
+  async function submit(event) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    try {
+      await apiRequest("steps", { method: "PATCH", body: { projectSlug: id, id: mid, operation: "submit", notes } });
+      await reload(); setNotice("Milestone notes submitted for client review. No files or payment were transferred.");
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <ProjectShell active="milestones" role="freelancer">
-      <Head kicker="Project workspace / Milestones" title="Submit Milestone" lede="Submit your staging theme for client review." action={<button className="btn btn-night" type="button">Save draft</button>} />
-      <div className="brief-layout">
-        <article className="panel">
-          <h2>Theme build</h2>
-          <span className="tag amber">Due Jun 22 · $500 funded</span>
-          <label className="field"><span>Completion notes</span><textarea className="control" defaultValue="The updated collection and product pages are in staging. I added the requested Materials and Care filters and verified the mobile layout." /></label>
-          <label className="field"><span>Staging preview</span><input className="control" defaultValue="https://cedar.example/theme-preview" /></label>
-          <div className="mile"><strong>Collection templates v2.pdf</strong><p className="hint">Attached · 1.8 MB</p></div>
-          <button className="btn btn-night" type="button">Add attachment</button>
-        </article>
-        <article className="panel">
-          <h2>Ready for review</h2>
-          <p>Submitting sends Samira the preview, attached files, and your notes. Payment stays held until she approves.</p>
-          <Link className="btn btn-primary" to={`${BASE}/milestones/theme/review`}>Submit for review</Link>
-          <p className="eyebrow">After submission</p>
-          <p className="hint">Awaiting Samira’s review · View status in Milestones.</p>
-        </article>
-      </div>
+      <Head kicker="Project workspace / Milestones" title={step ? `Submit: ${step.title}` : "Submit milestone"} lede="Submit notes for the client. Secure file uploads are not configured." />
+      {loadError ? <p className="field-error" role="alert">{loadError}</p> : null}{error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+      {loading ? <p className="panel">Loading milestone…</p> : !step ? <p className="panel">Milestone not found.</p> : <form className="panel" onSubmit={submit}>
+        <h2>{step.title}</h2><span className="tag amber">{step.status} · ${Number(step.amount).toFixed(2)} allocated</span>
+        <label className="field"><span>Completion notes</span><textarea className="control" required value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Describe work completed and relevant links (do not enter secrets)." /></label>
+        <p className="hint">This submission stores notes only. Attachments and payment transfers are not supported.</p>
+        <button className="btn btn-primary" type="submit" disabled={saving || step.status === "submitted" || step.status === "completed"}>{saving ? "Submitting…" : step.status === "submitted" ? "Awaiting review" : "Submit for review"}</button>
+      </form>}
     </ProjectShell>
   );
 }
 
 export function ReviewMilestone() {
+  const { id, mid, step, error: loadError, loading, reload } = useProjectMilestone();
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function review(operation) {
+    if (!feedback.trim()) { setError("Enter review feedback before choosing an action."); return; }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const { data } = await apiRequest("steps", { method: "PATCH", body: { projectSlug: id, id: mid, operation, notes: feedback } });
+      await reload(); setNotice(operation === "approve" ? `Milestone marked ${data.status}. No payment was processed.` : "Revision request saved; no payment was processed.");
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <ProjectShell active="milestones">
-      <Head kicker="Project workspace / Milestones" title="Review Milestone" lede="Review Omar’s deliverables and decide whether to approve or request revisions." />
-      <div className="brief-layout">
-        <div className="stack">
-          <article className="panel">
-            <span className="tag amber">Review requested</span>
-            <h2>Theme build · Round 1</h2>
-            <p>Submitted Jun 21 by Omar Nasser. The product and collection templates are ready in staging.</p>
-            <div className="mile"><strong>Staging preview</strong><p className="hint">cedar.example/theme-preview</p></div>
-            <div className="mile"><strong>Collection templates v2.pdf</strong><p className="hint">PDF · 1.3 MB</p></div>
-          </article>
-          <article className="panel">
-            <h2>Check against the brief</h2>
-            <label className="check"><input type="checkbox" /> Product template updated</label>
-            <label className="check"><input type="checkbox" /> Collection filters present</label>
-            <label className="check"><input type="checkbox" /> Mobile layout matches the brief</label>
-            <label className="field"><span>Feedback to freelancer</span><textarea className="control" placeholder="Add review notes that relate to the agreed deliverables." /></label>
-          </article>
-        </div>
-        <article className="panel">
-          <h2>$500 milestone payment</h2>
-          <p>Approval releases the funded payment to Omar. A revision request keeps the payment on hold.</p>
-          <Link className="btn btn-primary" to={`${BASE}/complete`}>Approve & release $500</Link>
-          <Link className="btn btn-night" to={`${BASE}/revisions`}>Request revisions</Link>
-        </article>
-      </div>
+      <Head kicker="Project workspace / Milestones" title={step ? `Review: ${step.title}` : "Review milestone"} lede="Review the freelancer’s saved submission and choose a status. Approval does not release funds." />
+      {loadError ? <p className="field-error" role="alert">{loadError}</p> : null}{error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+      {loading ? <p className="panel">Loading milestone…</p> : !step ? <p className="panel">Milestone not found.</p> : <div className="brief-layout">
+        <article className="panel"><span className="tag amber">{step.status}</span><h2>{step.title}</h2><p>{step.description}</p><div className="mile"><strong>Submission notes</strong><p>{step.submissionNotes || "No submission notes saved."}</p><p className="hint">Submitted {step.submittedAt || "—"}</p></div><label className="field"><span>Feedback to freelancer</span><textarea className="control" value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder="Required for approval or revision request." /></label></article>
+        <article className="panel"><h2>Review decision</h2><p>Milestone amount: ${Number(step.amount).toFixed(2)}. The database status will change only; no charge, release, or payout occurs.</p><button className="btn btn-primary" type="button" disabled={saving || step.status !== "submitted"} onClick={() => review("approve")}>{saving ? "Saving…" : "Approve milestone"}</button><button className="btn btn-night" type="button" disabled={saving || step.status !== "submitted"} onClick={() => review("revise")}>Request revisions</button></article>
+      </div>}
     </ProjectShell>
   );
 }
 
-const THREADS = [
-  ["Omar Nasser", "Shopify storefront redesign", "Can you review the preview?"],
-  ["Lina Mansour", "Arabic onboarding copy", "I can share a sample tomorrow."],
-  ["JOBEX Support", "Project funding", "Your receipt is ready."]
-];
-
 export function Messages() {
-  const [who, setWho] = useState(0);
+  const { id = "shopify-redesign" } = useParams();
+  const { user } = useJobex();
+  const [messages, setMessages] = useState([]);
+  const [reply, setReply] = useState("");
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  async function loadMessages() {
+    try { setMessages((await apiRequest("messages", { params: { project: id } })).data); setError(""); }
+    catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => { loadMessages(); }, [id]);
+  async function sendMessage() {
+    if (!reply.trim()) return;
+    try {
+      await apiRequest("messages", { method: "POST", body: { projectSlug: id, body: reply.trim() } });
+      setReply(""); await loadMessages();
+    } catch (requestError) { setError(requestError.message); }
+  }
+  const visibleMessages = messages.filter((message) => `${message.senderName} ${message.body}`.toLowerCase().includes(query.toLowerCase()));
   return (
     <ProjectShell active="messages">
-      <Head kicker="Project workspace / Communication" title="Messages" lede="Keep project decisions and attachments together." />
+      <Head kicker="Project workspace / Communication" title="Project messages" lede="Messages shown here are loaded from the project database." />
       <div className="msg-layout">
         <article className="panel">
-          <h2>Conversations</h2>
-          <label className="field"><span>Find conversation</span><input className="control" placeholder="Search messages" /></label>
-          {THREADS.map((row, i) => (
-            <button key={row[0]} type="button" className={`thread ${i === who ? "on" : ""}`} onClick={() => setWho(i)}>
-              <strong>{row[0]}</strong>
-              <span>{row[1]}</span>
-              <span>{row[2]}</span>
-            </button>
-          ))}
+          <h2>Conversation</h2>
+          <p className="hint">Project: {id}</p>
+          <label className="field"><span>Search messages</span><input className="control" placeholder="Search this conversation" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+          <p className="hint">{messages.length} message(s) loaded</p>
         </article>
         <article className="panel">
           <div className="spread">
-            <div><strong>{THREADS[who][0]}</strong><p className="hint">{THREADS[who][1]}{who === 0 ? " · Full-stack developer" : ""}</p></div>
-            <Link to={who === 0 ? BASE : "/projects"}>View project</Link>
+            <div><strong>Project participants</strong><p className="hint">{id}</p></div>
+            <Link to={`/work/${id}`}>View project</Link>
           </div>
-          {who === 0 ? (
-            <>
-              <p className="hint">Jun 14</p>
-              <div className="bubble"><strong>Omar Nasser · 10:24 AM</strong><p>The revised collection template is ready in staging. Could you confirm the filter labels before I update the product pages?</p></div>
-              <div className="spread"><strong>Collection templates v2.pdf · 1.8 MB</strong><span>Download</span></div>
-              <div className="bubble mine"><strong>Samira Saleh · 11:02 AM</strong><p>Thanks, Omar. Let’s use “Materials” and “Care” as the filter labels. The mobile preview looks good.</p></div>
-            </>
-          ) : (
-            <div className="bubble"><strong>{THREADS[who][0]}</strong><p>{THREADS[who][2]}</p></div>
-          )}
-          <label className="field"><span>Reply</span><input className="control" placeholder="Write a message..." /></label>
-          <div className="step-nav-end"><button className="btn btn-night" type="button">Attach file</button><button className="btn btn-primary" type="button">Send message</button></div>
+          {visibleMessages.map((message) => <div className={`bubble ${Number(message.senderId) === Number(user?.id) ? "mine" : ""}`} key={message.id}><strong>{message.senderName} · {message.sentAt}</strong><p>{message.body}</p></div>)}
+          {visibleMessages.length === 0 ? <p className="hint">No database messages match this conversation.</p> : null}
+          <label className="field"><span>Reply</span><input className="control" placeholder="Write a message..." value={reply} onChange={(event) => setReply(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); sendMessage(); } }} /></label>
+          {error ? <p className="field-error">{error}</p> : null}
+          <div className="step-nav-end"><button className="btn btn-night" type="button" disabled title="Secure project file uploads are not configured">Attachments unavailable</button><button className="btn btn-primary" type="button" onClick={sendMessage} disabled={!reply.trim()}>Send message</button></div>
         </article>
       </div>
     </ProjectShell>
   );
 }
 
-const NOTES = [
-  ["new", "Unread", "Omar shared a theme preview", "Shopify storefront redesign · 10:24 AM", "Open files", "messages"],
-  ["new", "Unread", "Theme build funding confirmed", "$500 held until milestone approval · 9:10 AM", "View transaction", "payments"],
-  ["earlier", "read", "Audit & structure approved", "$250 released to Omar Nasser · Jun 12", "View milestone", "payments"],
-  ["earlier", "read", "Lina Mansour sent a proposal", "Arabic onboarding copy · Jun 11", "View proposal", "projects"],
-  ["earlier", "read", "Account email verified", "samira@cedar.example · Jun 8", "View settings", "account"]
-];
-
 export function Notifications() {
+  const { user } = useJobex();
   const [filter, setFilter] = useState("All activity");
-  const rows = NOTES.filter((row) => {
+  const [notifications, setNotifications] = useState([]);
+  const [workspaceSlug, setWorkspaceSlug] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    apiRequest("notifications").then(({ data }) => setNotifications(data)).catch(() => setNotifications([]));
+    apiRequest("contracts").then(({ data }) => setWorkspaceSlug(data[0]?.projectSlug || "")).catch(() => setWorkspaceSlug(""));
+  }, []);
+  const unreadCount = notifications.filter((item) => !item.readAt).length;
+  const rows = notifications.map((item) => [item.readAt ? "earlier" : "new", item.readAt ? "Read" : "Unread", item.title, item.body || "", workspaceSlug ? `/work/${workspaceSlug}` : (user?.role === "freelancer" ? "/freelancer" : "/client")]);
+  const visibleRows = rows.filter((row) => {
     if (filter.startsWith("All")) return true;
     if (filter.startsWith("Unread")) return row[1] === "Unread";
-    if (filter === "Projects") return row[5] === "projects" || row[2].includes("preview") || row[2].includes("proposal") || row[2].includes("approved");
-    if (filter === "Messages") return row[5] === "messages";
-    if (filter === "Payments") return row[5] === "payments";
-    return row[5] === "account";
+    if (filter === "Projects") return /project|proposal|preview|approved/i.test(`${row[2]} ${row[3]}`);
+    if (filter === "Messages") return /message/i.test(`${row[2]} ${row[3]}`);
+    if (filter === "Payments") return /payment|milestone|fund/i.test(`${row[2]} ${row[3]}`);
+    return /account|email|password|profile/i.test(`${row[2]} ${row[3]}`);
   });
-  const linkFor = (label) => {
-    if (label === "Open files") return `${BASE}/files`;
-    if (label === "View transaction") return "/client/payments";
-    if (label === "View milestone") return `${BASE}/milestones/audit`;
-    if (label === "View proposal") return "/client/proposals";
-    return "/settings";
-  };
   return (
     <ProjectShell active="notifications">
-      <Head kicker="Project workspace / Activity" title="Notifications" lede="Catch up on project, payment, and account updates." action={<button className="btn btn-primary" type="button">Mark all as read</button>} />
+      <Head kicker="Project workspace / Activity" title="Notifications" lede="Catch up on project, payment, and account updates." action={<button className="btn btn-primary" type="button" onClick={() => apiRequest("notifications", { method: "PATCH" }).then(() => apiRequest("notifications")).then(({ data }) => setNotifications(data)).catch((requestError) => setError(requestError.message))}>Mark all as read</button>} />
+      {error ? <p className="field-error">{error}</p> : null}
       <div className="filter-pills">
-        {["All activity", "Unread 2", "Projects", "Messages", "Payments", "Account"].map((label) => (
+        {[`All activity`, `Unread ${unreadCount}`, "Projects", "Messages", "Payments", "Account"].map((label) => (
           <button key={label} type="button" className={filter === label ? "on" : ""} onClick={() => setFilter(label)}>{label}</button>
         ))}
       </div>
       {["new", "earlier"].map((group) => {
-        const items = rows.filter((row) => row[0] === group);
+        const items = visibleRows.filter((row) => row[0] === group);
         if (!items.length) return null;
         return (
           <article className="panel" key={group} style={{ marginBottom: 14 }}>
@@ -380,7 +425,7 @@ export function Notifications() {
             {items.map((row) => (
               <div className="mile spread" key={row[2]}>
                 <div><strong>{row[1] === "Unread" ? "Unread · " : ""}{row[2]}</strong><p className="hint">{row[3]}</p></div>
-                <Link to={linkFor(row[4])}>{row[4]}</Link>
+                <Link to={row[4]}>Open</Link>
               </div>
             ))}
           </article>
@@ -390,131 +435,98 @@ export function Notifications() {
   );
 }
 
-const FILES = [
-  ["Collection templates.pdf", "Theme files", "Jun 14 · Omar", "v2"],
-  ["Collection templates.pdf", "Theme files", "Jun 13 · Omar", "v1"],
-  ["Store audit notes.pdf", "Planning", "Jun 12 · Omar", "v1"],
-  ["Cedar product catalog.csv", "Planning", "Jun 8 · Samira", "v1"]
-];
-
 export function SharedFiles() {
-  const [filter, setFilter] = useState("All files 4");
-  const [query, setQuery] = useState("");
-  const rows = FILES.filter((row) => {
-    const pill = filter.startsWith("All") || row[1] === filter;
-    return pill && row[0].toLowerCase().includes(query.toLowerCase());
-  });
+  const { id = "shopify-redesign" } = useParams();
   return (
     <ProjectShell active="files">
-      <Head kicker="Project workspace / Documents" title="Shared Files" lede="Browse current versions and keep earlier files available for reference." action={<button className="btn btn-primary" type="button">Upload files</button>} />
-      <div className="file-find">
-        <label className="field"><span>Find file</span><input className="control" placeholder="Search by file name" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-        <label className="field"><span>Sort by</span><select className="control" defaultValue="Recently updated"><option>Recently updated</option><option>Name</option></select></label>
-      </div>
-      <div className="filter-pills">
-        {["All files 4", "Planning", "Theme files", "Delivery"].map((label) => (
-          <button key={label} type="button" className={filter === label ? "on" : ""} onClick={() => setFilter(label)}>{label}</button>
-        ))}
-      </div>
-      <div className="table-card">
-        <div className="table-head file-row"><span>File</span><span>Category</span><span>Updated</span><span>Version</span><span>Action</span></div>
-        {rows.map((row) => (
-          <div className="table-row file-row" key={`${row[0]}-${row[2]}`}>
-            <strong>{row[0]}</strong>
-            <span>{row[1]}</span>
-            <span>{row[2]}</span>
-            <span className={`tag ${row[3] === "v2" ? "amber" : ""}`}>{row[3]}</span>
-            <button type="button">Download</button>
-          </div>
-        ))}
-      </div>
+      <Head kicker="Project workspace / Documents" title="Shared Files" lede={`Project ${id} · Secure project file storage is not configured.`} />
+      <article className="panel"><h2>No project files are stored</h2><p className="hint">The app currently has no authorized upload, download, or deletion service. File names shown in earlier demo screens were examples, not stored attachments. Do not send sensitive documents through messages.</p><button className="btn btn-primary" type="button" disabled>Upload unavailable</button></article>
     </ProjectShell>
   );
 }
 
 export function ProjectDelivery() {
+  const { id = "shopify-redesign" } = useParams();
+  const { user } = useJobex();
+  const [steps, setSteps] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => { apiRequest("steps", { params: { project: id } }).then(({ data }) => setSteps(data)).catch((requestError) => setError(requestError.message)); }, [id]);
   return (
-    <ProjectShell active="delivery">
-      <Head kicker="Project workspace / QA & handoff" title="Project Delivery" lede="Submit final deliverables against the agreed milestone scope." />
-      <div className="brief-layout">
-        <article className="panel">
-          <h2>Final deliverables</h2>
-          <span className="tag amber">Milestone 03 · QA & handoff · Due Jun 29 · $250</span>
-          <div className="mile spread"><div><strong>Mobile checkout test report.pdf</strong><p className="hint">PDF · 920 KB · Ready to submit</p></div><button type="button">Remove</button></div>
-          <div className="mile spread"><div><strong>Cedar & Co. handoff guide.pdf</strong><p className="hint">PDF · 1.4 MB · Ready to submit</p></div><button type="button">Remove</button></div>
-          <button className="btn btn-night" type="button">Add attachment</button>
-          <label className="field"><span>Delivery notes</span><textarea className="control" defaultValue="Mobile checkout was tested on iOS and Android. The guide includes the template settings, update steps, and known limitations." /></label>
-          <label className="field"><span>Handoff link</span><input className="control" defaultValue="https://cedar.example/theme-preview" /></label>
-        </article>
-        <div className="brief-side">
-          <article className="panel">
-            <h2>Review before submitting</h2>
-            <p className="ok-line">Checkout tested</p>
-            <p className="ok-line">Critical issues resolved</p>
-            <p className="ok-line">Handoff documentation attached</p>
-            <p>Once submitted, Samira can request changes or approve the final milestone.</p>
-            <Link className="btn btn-primary" to={`${BASE}/complete`}>Submit for client review</Link>
-          </article>
-          <article className="panel">
-            <p className="eyebrow">After submission</p>
-            <h2>Delivery submitted</h2>
-            <p>Awaiting client review. You’ll find any requested changes in the milestone.</p>
-            <Link to={`${BASE}/milestones/qa`}>View submission status</Link>
-          </article>
-        </div>
-      </div>
+    <ProjectShell active="delivery" role={user?.role === "freelancer" ? "freelancer" : "client"}>
+      <Head kicker="Project workspace / Delivery" title="Project Delivery" lede="Delivery status from your project milestones. File attachments are unavailable." />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      <article className="panel"><h2>Milestone delivery status</h2>{steps.map((step) => <div className="mile spread" key={step.id}><div><strong>{step.title}</strong><p className="hint">{step.status} · due {step.dueDate || "not set"} · ${Number(step.amount).toFixed(2)} allocated</p>{step.submissionNotes ? <p>{step.submissionNotes}</p> : null}</div>{user?.role === "freelancer" && ["notStarted", "inProgress", "revisionRequested"].includes(step.status) ? <Link className="btn btn-primary" to={`/work/${id}/milestones/${step.id}/submit`}>Submit notes</Link> : step.status === "submitted" && user?.role !== "freelancer" ? <Link className="btn btn-primary" to={`/work/${id}/milestones/${step.id}/review`}>Review</Link> : null}</div>)}{steps.length === 0 ? <p className="hint">No milestones are associated with this project.</p> : null}<p className="hint">No upload or payment transfer is initiated from this screen.</p></article>
     </ProjectShell>
   );
 }
 
 export function RequestRevisions() {
+  const { id = "shopify-redesign" } = useParams();
+  const [steps, setSteps] = useState([]);
+  const [stepId, setStepId] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function loadSteps() {
+    try { const { data } = await apiRequest("steps", { params: { project: id } }); setSteps(data); if (!stepId) setStepId(String(data.find((step) => step.status === "submitted")?.id || "")); setError(""); }
+    catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => { loadSteps(); }, [id]);
+  async function requestRevision(event) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    try {
+      await apiRequest("steps", { method: "PATCH", body: { projectSlug: id, id: stepId, operation: "revise", notes: feedback } });
+      setNotice("Revision request saved. No payment was processed."); await loadSteps();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <ProjectShell active="milestones">
-      <Head kicker="Project workspace / Milestones" title="Request Revisions" lede="Tie your feedback to a deliverable and describe what needs to change." />
-      <div className="brief-layout">
-        <article className="panel">
-          <h2>Theme build · Round 1</h2>
-          <label className="field"><span>Related deliverable</span><select className="control" defaultValue="Collection template"><option>Collection template</option><option>Product template</option><option>Staging preview</option></select></label>
-          <label className="field"><span>Revision details</span><textarea className="control" defaultValue="On mobile, place the Materials and Care filters above the results. The current placement pushes them below the first screen." /></label>
-          <label className="field"><span>Requested response date</span><input className="control" defaultValue="Jun 22" /></label>
-          <div className="mile"><strong>Mobile filter placement.pdf</strong><p className="hint">1 attachment · 340 KB</p></div>
-          <button className="btn btn-night" type="button">Add attachment</button>
-        </article>
-        <article className="panel">
-          <h2>Before you send</h2>
-          <p>Omar will see these comments on the milestone. The $500 remains held until you approve the next submission.</p>
-          <Link className="btn btn-primary" to={`${BASE}/milestones/theme`}>Send revision request</Link>
-          <Link className="btn btn-night" to={`${BASE}/milestones/theme/review`}>Back to milestone review</Link>
-        </article>
-      </div>
+      <Head kicker="Project workspace / Milestones" title="Request Revisions" lede="Save feedback against a submitted milestone. This action does not change payment status." />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+      <form className="panel" onSubmit={requestRevision}><label className="field"><span>Submitted milestone</span><select className="control" value={stepId} onChange={(event) => setStepId(event.target.value)} required><option value="">Select milestone</option>{steps.filter((step) => step.status === "submitted").map((step) => <option key={step.id} value={step.id}>{step.title}</option>)}</select></label><label className="field"><span>Revision details</span><textarea className="control" required value={feedback} onChange={(event) => setFeedback(event.target.value)} placeholder="Describe requested changes within the agreed scope." /></label><p className="hint">Attachments are not supported. The feedback and milestone status will be saved.</p><button className="btn btn-primary" type="submit" disabled={saving || !stepId}>{saving ? "Saving…" : "Save revision request"}</button></form>
     </ProjectShell>
   );
 }
 
 export function ProjectCompletion() {
+  const { id = "shopify-redesign" } = useParams();
+  const { user } = useJobex();
+  const [steps, setSteps] = useState([]);
+  const [contract, setContract] = useState(null);
+  const [payments, setPayments] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([apiRequest("steps", { params: { project: id } }), apiRequest("contracts"), apiRequest("payments")])
+      .then(([stepResponse, contractResponse, paymentResponse]) => {
+        setSteps(stepResponse.data);
+        setContract(contractResponse.data.find((item) => item.projectSlug === id) || null);
+        setPayments(paymentResponse.data);
+      })
+      .catch((requestError) => setError(requestError.message));
+  }, [id]);
+  const completed = Boolean(contract && contract.status === "completed");
+  const successfulPayments = payments.filter((payment) => payment.status === "succeeded");
+  const paidTotal = successfulPayments.reduce((total, payment) => total + Number(payment.amount), 0);
   return (
-    <ProjectShell active="delivery">
-      <Head kicker="Project workspace / Delivery" title="Project Completion" lede="Shopify storefront redesign · Completed Jun 29 · Cedar & Co. and Omar Nasser." action={<Link className="btn btn-primary" to={`${BASE}/reviews`}>Leave a review</Link>} />
+    <ProjectShell active="delivery" role={user?.role === "freelancer" ? "freelancer" : "client"}>
+      <Head kicker="Project workspace / Delivery" title="Project status" lede={contract ? `${contract.projectTitle} · ${contract.status}` : "No contract is linked to this project for the current account."} action={completed ? <Link className="btn btn-primary" to={`/work/${id}/reviews`}>Leave a review</Link> : null} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="brief-layout">
         <div className="stack">
           <article className="panel">
-            <span className="tag ok">Project complete</span>
-            <h2>All milestones approved</h2>
-            <div className="mile"><strong>Audit & structure</strong><p className="hint">Jun 8–12 · $250 · Paid</p></div>
-            <div className="mile"><strong>Theme build</strong><p className="hint">Jun 13–22 · $500 · Paid</p></div>
-            <div className="mile"><strong>QA & handoff</strong><p className="hint">Jun 23–29 · $250 · Paid</p></div>
-          </article>
-          <article className="panel">
-            <h2>Final deliverables</h2>
-            <div className="mile"><strong>Mobile checkout test report.pdf</strong><p className="hint">QA · Jun 29 · Final</p></div>
-            <div className="mile"><strong>Cedar & Co. handoff guide.pdf</strong><p className="hint">Handoff · Jun 29 · Final</p></div>
+            <span className={`tag ${completed ? "ok" : "amber"}`}>{contract?.status || "Not available"}</span>
+            <h2>{completed ? "All contract milestones approved" : "Milestone progress"}</h2>
+            {steps.map((step) => <div className="mile" key={step.id}><strong>{step.title}</strong><p className="hint">{step.status} · ${Number(step.amount).toFixed(2)} allocated · payment status: {step.paymentStatus}</p></div>)}
+            {steps.length === 0 ? <p className="hint">No milestones are recorded for this project.</p> : null}
           </article>
         </div>
         <article className="attn">
-          <h2>$1,000 paid in full</h2>
-          <p>Final payment released Jun 29. Reviews are now open for both participants.</p>
-          <Link className="btn btn-primary" to={`${BASE}/reviews`}>Leave a review</Link>
-          <Link className="btn btn-secondary" to="/client/payments">View receipts</Link>
+          <h2>${paidTotal.toFixed(2)} recorded as successful</h2>
+          <p>Only confirmed successful payment rows are included. Milestone completion does not transfer funds.</p>
+          {completed ? <Link className="btn btn-primary" to={`/work/${id}/reviews`}>Leave a review</Link> : null}
+          <Link className="btn btn-secondary" to={user?.role === "freelancer" ? "/freelancer/earnings" : "/client/payments"}>View payment records</Link>
         </article>
       </div>
     </ProjectShell>
@@ -522,34 +534,50 @@ export function ProjectCompletion() {
 }
 
 export function Reviews() {
-  const scores = [
-    ["Overall experience", 5],
-    ["Communication", 5],
-    ["Quality of work", 5],
-    ["Timeliness", 4]
-  ];
+  const { id = "shopify-redesign" } = useParams();
+  const { user } = useJobex();
+  const [contract, setContract] = useState(null);
+  const [reviews, setReviews] = useState([]);
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function loadReviews() {
+    try {
+      const [contractsResponse, reviewsResponse] = await Promise.all([apiRequest("contracts"), apiRequest("reviews", { params: { project: id } })]);
+      setContract(contractsResponse.data.find((item) => item.projectSlug === id) || null);
+      setReviews(reviewsResponse.data);
+      setError("");
+    } catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => { loadReviews(); }, [id]);
+  const ownReview = reviews.find((review) => review.reviewerName === user?.name);
+  async function submitReview(event) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    try {
+      await apiRequest("reviews", { method: "POST", body: { contractId: contract.id, rating, comment } });
+      setNotice("Review saved."); await loadReviews();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <ProjectShell active="reviews">
-      <Head kicker="Project workspace / Contract complete" title="Reviews & Feedback" lede="Help the next client understand what it was like to work with Omar." />
+      <Head kicker="Project workspace / Contract review" title="Reviews & Feedback" lede="Reviews are available for completed contracts and are saved to the database." />
       <div className="brief-layout">
+        {contract?.status === "completed" && !ownReview ? <form className="panel" onSubmit={submitReview}>
+          <h2>Leave a review</h2>
+          <label className="field"><span>Rating</span><select className="control" value={rating} onChange={(event) => setRating(Number(event.target.value))}>{[5, 4, 3, 2, 1].map((value) => <option key={value} value={value}>{value} of 5</option>)}</select></label>
+          <label className="field"><span>Written review</span><textarea className="control" required value={comment} onChange={(event) => setComment(event.target.value)} maxLength={4000} placeholder="Describe your experience working together." /></label>
+          <p className="hint">One review per participant. Review text will be visible to project participants.</p>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <button className="btn btn-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Submit review"}</button>
+        </form> : <article className="panel"><h2>{ownReview ? "Your review" : "Review not available"}</h2><p>{ownReview ? "You already submitted a review for this completed contract." : "Both parties can leave one review after every milestone is completed."}</p>{error ? <p className="field-error" role="alert">{error}</p> : null}</article>}
         <article className="panel">
-          <h2>Review Omar Nasser</h2>
-          {scores.map(([label, value]) => (
-            <div className="score" key={label}>
-              <span>{label}</span>
-              <span className="stars">{[1, 2, 3, 4, 5].map((n) => <i key={n} className={n <= value ? "on" : ""}>{n}</i>)}</span>
-              <span>{value} of 5</span>
-            </div>
-          ))}
-          <label className="field"><span>Written review</span><textarea className="control" defaultValue="Omar explained trade-offs early, delivered clean mobile templates, and left a clear handoff guide for our team." /></label>
-          <p className="hint">Your review will appear on Omar’s public profile.</p>
-          <button className="btn btn-primary" type="button">Submit review</button>
-        </article>
-        <article className="panel">
-          <span className="tag ok">Project complete</span>
-          <h2>Shopify storefront redesign · Completed Jun 29</h2>
-          <p>3 of 3 milestones approved. Final payment released.</p>
-          <Link className="btn btn-night" to={`${BASE}/contract`}>View completed contract</Link>
+          <h2>Reviews for this project</h2>
+          {reviews.map((review) => <div className="mile" key={review.id}><strong>{review.reviewerName} → {review.revieweeName} · {review.rating}/5</strong><p>{review.comment}</p><p className="hint">{review.createdAt}</p></div>)}
+          {reviews.length === 0 ? <p className="hint">No reviews have been submitted.</p> : null}
+          <Link className="btn btn-night" to={`/work/${id}/contract`}>View contract</Link>
         </article>
       </div>
     </ProjectShell>
@@ -557,27 +585,40 @@ export function Reviews() {
 }
 
 export function ContractDetails() {
+  const { id = "shopify-redesign" } = useParams();
+  const { user } = useJobex();
+  const [contract, setContract] = useState(null);
+  const [steps, setSteps] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([apiRequest("contracts"), apiRequest("steps", { params: { project: id } })])
+      .then(([contractResponse, stepResponse]) => {
+        setContract(contractResponse.data.find((item) => item.projectSlug === id) || null);
+        setSteps(stepResponse.data);
+      })
+      .catch((requestError) => setError(requestError.message));
+  }, [id]);
   return (
-    <ProjectShell active="overview">
-      <Head kicker="Project workspace / Overview" title="Contract Details" lede="Contract JBX-CT-108 · Active · Started Jun 8." action={<Link className="btn btn-primary" to={BASE}>Open project workspace</Link>} />
+    <ProjectShell active="overview" role={user?.role === "freelancer" ? "freelancer" : "client"}>
+      <Head kicker="Project workspace / Overview" title="Contract Details" lede={contract ? `${contract.projectTitle} · ${contract.status} · Started ${contract.startedAt || "—"}.` : "No contract is available for this project and account."} action={<Link className="btn btn-primary" to={`/work/${id}`}>Open project workspace</Link>} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="brief-layout">
         <div className="stack">
           <article className="panel">
-            <h2>Shopify storefront redesign</h2>
-            <p>Refresh the Shopify product and collection templates, test mobile checkout, and document handoff. Post-launch maintenance is out of scope.</p>
-            <div className="mile"><strong>Contract terms</strong><p>Fixed price · $1,000 total · Jun 8–29. Updates to scope, budget, or dates require both parties to confirm the change.</p></div>
+            <h2>{contract?.projectTitle || "Project"}</h2>
+            <p>Contract status and total are loaded from the project database. Scope changes must be agreed by the participants.</p>
+            <div className="mile"><strong>Contract terms</strong><p>{contract ? `${contract.status} · $${Number(contract.amount).toFixed(2)} total · ${contract.startedAt || "Start date not set"}` : "Contract not found."}</p></div>
           </article>
           <article className="panel">
             <h2>Deliverables & pricing</h2>
-            <div className="mile"><strong>Audit & structure</strong><p className="hint">Jun 8–12 · $250</p></div>
-            <div className="mile"><strong>Theme build</strong><p className="hint">Jun 13–22 · $500</p></div>
-            <div className="mile"><strong>QA & handoff</strong><p className="hint">Jun 23–29 · $250</p></div>
+            {steps.map((step) => <div className="mile" key={step.id}><strong>{step.title}</strong><p className="hint">{step.dueDate || "No due date"} · ${Number(step.amount).toFixed(2)} allocated · {step.status}</p><p>{step.description}</p></div>)}
+            {steps.length === 0 ? <p className="hint">No milestones are stored for this contract.</p> : null}
           </article>
         </div>
         <article className="panel">
           <h2>Participants</h2>
-          <div className="mile"><strong>Samira Saleh</strong><p className="hint">Client · Cedar & Co.</p></div>
-          <div className="mile"><strong>Omar Nasser</strong><p className="hint">Freelancer · Full-stack developer</p></div>
+          <div className="mile"><strong>{contract?.clientName || (user?.role === "client" ? user.name : "Client")}</strong><p className="hint">Client</p></div>
+          <div className="mile"><strong>{contract?.freelancerName || (user?.role === "freelancer" ? user.name : "Freelancer")}</strong><p className="hint">Freelancer</p></div>
           <button className="btn btn-night" type="button">View contract terms</button>
           <Link to="/resolution">Request a scope change</Link>
         </article>
@@ -587,27 +628,60 @@ export function ContractDetails() {
 }
 
 export function Resolution() {
+  const { user } = useJobex();
+  const [projects, setProjects] = useState([]);
+  const [steps, setSteps] = useState([]);
+  const [tickets, setTickets] = useState([]);
+  const [form, setForm] = useState({ projectSlug: "", stepId: "", issueType: "Milestone or scope disagreement", description: "", requestedOutcome: "" });
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
+  async function loadTickets() {
+    try { setTickets((await apiRequest("records", { params: { type: "support_ticket" } })).data); }
+    catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => {
+    const request = user?.role === "freelancer"
+      ? apiRequest("contracts").then(({ data }) => data.map((contract) => ({ id: contract.id, slug: contract.projectSlug, title: contract.projectTitle })))
+      : apiRequest("projects", { params: { mine: "1" } }).then(({ data }) => data);
+    request.then((data) => {
+      setProjects(data); if (data[0]) setForm((current) => ({ ...current, projectSlug: data[0].slug }));
+    }).catch((requestError) => setError(requestError.message));
+    loadTickets();
+  }, []);
+  useEffect(() => {
+    if (form.projectSlug) apiRequest("steps", { params: { project: form.projectSlug } }).then(({ data }) => setSteps(data)).catch((requestError) => setError(requestError.message));
+    else setSteps([]);
+  }, [form.projectSlug]);
+  async function createTicket(event) {
+    event.preventDefault(); setSaving(true); setError(""); setNotice("");
+    const key = `case-${Date.now()}`;
+    const payload = { ...form, status: "open", createdAt: new Date().toISOString(), replies: [] };
+    try {
+      await apiRequest("records", { method: "POST", params: { type: "support_ticket" }, body: { key, payload } });
+      setNotice("Support request saved to your account. It has not been sent to a staffed support queue."); await loadTickets();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <ProjectShell active="resolution">
-      <Head kicker="Project workspace / Support" title="Resolution Center" lede="Share the project details and evidence JOBEX Support needs to review the issue." />
+      <Head kicker="Project workspace / Support" title="Resolution Center" lede="Save a support case to your account. Live support triage and evidence uploads are not configured." />
       <div className="brief-layout">
-        <article className="panel">
+        <form className="panel" onSubmit={createTicket}>
           <h2>Tell us what happened</h2>
-          <label className="field"><span>Project</span><select className="control" defaultValue="Shopify storefront redesign"><option>Shopify storefront redesign</option></select></label>
-          <label className="field"><span>Issue type</span><select className="control" defaultValue="Milestone or scope disagreement"><option>Milestone or scope disagreement</option><option>Payment</option><option>Shared files</option></select></label>
-          <label className="field"><span>Milestone</span><select className="control" defaultValue="Theme build · Due Jun 22"><option>Theme build · Due Jun 22</option><option>Audit & structure</option><option>QA & handoff</option></select></label>
-          <label className="field"><span>Describe the issue</span><textarea className="control" placeholder="Explain which deliverable differs from the agreed scope and how you tried to resolve it." /></label>
-          <label className="field"><span>Requested outcome</span><input className="control" defaultValue="Clarify next steps for reviewing the collection template." /></label>
-          <div className="step-nav-end"><button className="btn btn-night" type="button">Attach evidence</button><Link className="btn btn-primary" to="/support/JBX-204">Submit support request</Link></div>
-        </article>
+          <label className="field"><span>Project</span><select className="control" required value={form.projectSlug} onChange={(event) => setForm({ ...form, projectSlug: event.target.value, stepId: "" })}><option value="">Select a project</option>{projects.map((project) => <option key={project.slug} value={project.slug}>{project.title}</option>)}</select></label>
+          <label className="field"><span>Issue type</span><select className="control" value={form.issueType} onChange={(event) => setForm({ ...form, issueType: event.target.value })}><option>Milestone or scope disagreement</option><option>Payment</option><option>Shared files</option><option>Other</option></select></label>
+          <label className="field"><span>Milestone</span><select className="control" value={form.stepId} onChange={(event) => setForm({ ...form, stepId: event.target.value })}><option value="">General project issue</option>{steps.map((step) => <option key={step.id} value={step.id}>{step.title}</option>)}</select></label>
+          <label className="field"><span>Describe the issue</span><textarea className="control" required value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+          <label className="field"><span>Requested outcome</span><input className="control" value={form.requestedOutcome} onChange={(event) => setForm({ ...form, requestedOutcome: event.target.value })} /></label>
+          <p className="hint">Attachments are disabled. Do not include passwords, payment-card details, or sensitive documents.</p>
+          {error ? <p className="field-error" role="alert">{error}</p> : null}{notice ? <p className="ok-line" role="status">{notice}</p> : null}
+          <button className="btn btn-primary" type="submit" disabled={saving || !projects.length}>{saving ? "Saving…" : "Save support request"}</button>
+        </form>
         <article className="panel">
-          <h2>Track a request</h2>
-          <span className="tag amber">Case #JBX-204 · Awaiting response</span>
-          <p>Cedar product catalog files · Opened Jun 9</p>
-          <p className="ok-line">Request received</p>
-          <p>JOBEX Support reviewing</p>
-          <p className="hint">Next steps pending</p>
-          <Link to="/support/JBX-204">View case history</Link>
+          <h2>Your saved requests</h2>
+          {tickets.map((ticket) => <div className="mile spread" key={ticket.recordKey}><div><strong>{ticket.payload.issueType}</strong><p className="hint">{ticket.payload.status} · {ticket.payload.createdAt}</p></div><Link to={`/support/${ticket.recordKey}`}>View details</Link></div>)}
+          {tickets.length === 0 ? <p className="hint">No support requests have been saved.</p> : null}
         </article>
       </div>
     </ProjectShell>
@@ -615,24 +689,37 @@ export function Resolution() {
 }
 
 export function SupportTicket() {
+  const { id } = useParams();
+  const [ticket, setTicket] = useState(null);
+  const [reply, setReply] = useState("");
+  const [error, setError] = useState("");
+  async function loadTicket() {
+    try { const { data } = await apiRequest("records", { params: { type: "support_ticket", key: id } }); setTicket(data[0] || null); setError(""); }
+    catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => { loadTicket(); }, [id]);
+  async function updateTicket(patch) {
+    if (!ticket) return;
+    const payload = { ...ticket.payload, ...patch };
+    try { await apiRequest("records", { method: "POST", params: { type: "support_ticket" }, body: { key: ticket.recordKey, payload } }); await loadTicket(); setReply(""); }
+    catch (requestError) { setError(requestError.message); }
+  }
   return (
     <ProjectShell active="resolution">
-      <Head kicker="Project workspace / Resolution center" title="Support Ticket Details" lede="Case JBX-204 · Cedar product catalog files · Opened Jun 9." />
+      <Head kicker="Project workspace / Resolution center" title="Support Request" lede={ticket ? `${ticket.payload.issueType} · ${ticket.payload.status} · ${ticket.payload.createdAt}` : "Saved support request details."} />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="brief-layout">
         <article className="panel">
-          <h2>Conversation history</h2>
-          <div className="bubble mine"><strong>Samira Saleh · Jun 9, 9:15 AM</strong><p>Omar is unable to preview the product catalog. Can you check whether the file type is supported?</p></div>
-          <div className="bubble"><strong>JOBEX Support · Jun 9, 10:40 AM</strong><p>Please confirm whether Omar can download the file, even if the preview does not open.</p></div>
-          <label className="field"><span>Reply to support</span><textarea className="control" placeholder="Type your response..." /></label>
+          <h2>Request details</h2>
+          {ticket ? <><p><strong>Project:</strong> {ticket.payload.projectSlug}</p><p><strong>Milestone:</strong> {ticket.payload.stepId || "General"}</p><p>{ticket.payload.description}</p><p><strong>Requested outcome:</strong> {ticket.payload.requestedOutcome || "Not specified"}</p>{(ticket.payload.replies || []).map((item, index) => <div className="bubble mine" key={`${item.createdAt}-${index}`}><strong>{item.createdAt}</strong><p>{item.body}</p></div>)}</> : <p className="hint">Request not found for this account.</p>}
+          <label className="field"><span>Private note</span><textarea className="control" placeholder="Add a note to this saved request..." value={reply} onChange={(event) => setReply(event.target.value)} /></label>
+          <button className="btn btn-primary" type="button" disabled={!ticket || !reply.trim()} onClick={() => updateTicket({ replies: [...(ticket?.payload.replies || []), { body: reply.trim(), createdAt: new Date().toISOString() }] })}>Save note</button>
         </article>
         <article className="panel">
-          <span className="tag amber">Awaiting your response</span>
-          <h2>Case JBX-204</h2>
-          <p>Project: Shopify storefront redesign</p>
-          <p>Topic: Shared files and access</p>
-          <p className="hint">Attachment</p>
-          <strong>Catalog preview example.pdf</strong>
-          <button className="btn btn-night" type="button">Mark as resolved</button>
+          <span className="tag amber">{ticket?.payload.status || "Not found"}</span>
+          <h2>Saved case</h2>
+          <p>This request is stored in your account; it has not been sent to a live support queue.</p>
+          {ticket?.payload.status !== "resolved" ? <button className="btn btn-night" type="button" disabled={!ticket} onClick={() => updateTicket({ status: "resolved", resolvedAt: new Date().toISOString() })}>Mark as resolved</button> : <p className="ok-line">Resolved on your account.</p>}
         </article>
       </div>
     </ProjectShell>

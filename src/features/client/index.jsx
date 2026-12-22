@@ -1,20 +1,30 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiRequest } from "../../api";
-import { Logo } from "../../shared/ui";
-
-const NAV = [
-  ["/client", "Overview"],
-  ["/client/projects", "My projects"],
-  ["/client/proposals", "Received proposals"],
-  ["/client/saved", "Saved freelancers"],
-  ["/client/contracts", "Contracts"],
-  ["/client/payments", "Payments"],
-  ["/work/shopify-redesign", "Project workspace"],
-  ["/settings", "Settings"]
-];
+import { Logo, useJobex } from "../../shared/ui";
 
 export function ClientShell({ children, active }) {
+  const { user, signOut } = useJobex();
+  const [unread, setUnread] = useState(0);
+  const [workspaceSlug, setWorkspaceSlug] = useState("");
+  useEffect(() => {
+    if (!user) return;
+    apiRequest("notifications").then(({ data }) => setUnread(data.filter((item) => !item.readAt).length)).catch(() => setUnread(0));
+    apiRequest("contracts").then(({ data }) => setWorkspaceSlug(data[0]?.projectSlug || "")).catch(() => setWorkspaceSlug(""));
+  }, [user]);
+  const displayName = user?.name || "Client";
+  const initials = displayName.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+  const workspacePath = workspaceSlug ? `/work/${workspaceSlug}` : "/client/contracts";
+  const nav = [
+    ["/client", "Overview"],
+    ["/client/projects", "My projects"],
+    ["/client/proposals", "Received proposals"],
+    ["/client/saved", "Saved freelancers"],
+    ["/client/contracts", "Contracts"],
+    ["/client/payments", "Payments"],
+    [workspacePath, "Project workspace"],
+    ["/settings", "Settings"]
+  ];
   return (
     <div className="ws">
       <header className="ws-bar">
@@ -23,18 +33,20 @@ export function ClientShell({ children, active }) {
           <span>Client workspace</span>
         </div>
         <div className="ws-tools">
-          <Link to="/work/shopify-redesign">Messages</Link>
-          <Link to="/notifications">Notifications <b>3</b></Link>
-          <span className="who"><i>SS</i> Samira Saleh</span>
+          <Link to={workspaceSlug ? `${workspacePath}/messages` : "/client/contracts"}>Messages</Link>
+          <Link to="/notifications">Notifications {unread ? <b>{unread}</b> : null}</Link>
+          <span className="who"><i>{initials}</i> {displayName}</span>
+          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
         </div>
       </header>
       <aside className="ws-side">
         <p className="eyebrow">Client workspace</p>
         <nav>
-          {NAV.map(([to, label]) => (
+          {nav.map(([to, label]) => (
             <NavLink key={to} to={to} end={to === "/client"} className={({ isActive }) => (active ? (to === active ? "active" : "") : isActive ? "active" : "")}>{label}</NavLink>
           ))}
         </nav>
+        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>
@@ -42,117 +54,115 @@ export function ClientShell({ children, active }) {
 }
 
 export function ClientHome() {
+  const { user } = useJobex();
+  const [dashboardProjects, setDashboardProjects] = useState([]);
+  const [dashboardContracts, setDashboardContracts] = useState([]);
+  const [dashboardProposals, setDashboardProposals] = useState([]);
+  const [dashboardPayments, setDashboardPayments] = useState([]);
+  const [dashboardMessages, setDashboardMessages] = useState([]);
+  const [dashboardNotifications, setDashboardNotifications] = useState([]);
+  const [recommendedFreelancers, setRecommendedFreelancers] = useState([]);
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      apiRequest("projects", { params: { mine: "1" } }), apiRequest("contracts"), apiRequest("proposals"),
+      apiRequest("payments"), apiRequest("notifications"), apiRequest("freelancers")
+    ]).then(async ([projects, contracts, proposals, payments, notifications, freelancers]) => {
+      if (!active) return;
+      const contractRows = contracts.status === "fulfilled" ? contracts.value.data : [];
+      if (projects.status === "fulfilled") setDashboardProjects(projects.value.data);
+      if (contracts.status === "fulfilled") setDashboardContracts(contractRows);
+      if (proposals.status === "fulfilled") setDashboardProposals(proposals.value.data);
+      if (payments.status === "fulfilled") setDashboardPayments(payments.value.data);
+      if (notifications.status === "fulfilled") setDashboardNotifications(notifications.value.data.slice(0, 3));
+      if (freelancers.status === "fulfilled") setRecommendedFreelancers(freelancers.value.data.slice(0, 3));
+      const projectSlug = contractRows[0]?.projectSlug;
+      if (projectSlug) {
+        try {
+          const messages = await apiRequest("messages", { params: { project: projectSlug } });
+          if (active) setDashboardMessages(messages.data.slice(-3).reverse());
+        } catch { if (active) setDashboardMessages([]); }
+      }
+    });
+    return () => { active = false; };
+  }, []);
   return (
     <ClientShell>
       <div className="ws-head">
         <div>
           <p className="eyebrow">Client workspace</p>
           <h1>Client dashboard</h1>
-          <p className="lede">Welcome back, Samira. Here’s what needs your attention at Cedar & Co.</p>
+          <p className="lede">Welcome back, {user?.name || ""}. Here’s what needs your attention.</p>
         </div>
         <Link className="btn btn-primary" to="/client/post">Post a project</Link>
       </div>
       <section className="stat-row">
         <article className="stat dark">
           <p>Open briefs</p>
-          <strong>2</strong>
-          <span>1 draft ready for review</span>
+          <strong>{dashboardProjects.filter((project) => project.status === "open").length}</strong>
+          <span>Loaded from your account</span>
         </article>
         <article className="stat">
           <p>Active contracts</p>
-          <strong>1</strong>
-          <span>Next milestone due Jun 22</span>
+          <strong>{dashboardContracts.filter((contract) => contract.status === "active").length}</strong>
+          <span>From the contracts table</span>
         </article>
         <article className="stat">
           <p>Pending proposals</p>
-          <strong>3</strong>
-          <span>2 on Arabic onboarding copy</span>
+          <strong>{dashboardProposals.filter((proposal) => proposal.status === "submitted").length}</strong>
+          <span>Submitted offers awaiting review</span>
         </article>
         <article className="stat">
           <p>Total spent</p>
-          <strong>$1,450</strong>
-          <span>$750 funded or scheduled</span>
+          <strong>${dashboardPayments.filter((payment) => payment.status === "succeeded").reduce((total, payment) => total + payment.amount, 0).toFixed(2)}</strong>
+          <span>Recorded successful payments only</span>
         </article>
       </section>
       <section className="dash-grid">
         <div className="dash-col">
           <article className="attn">
             <h2>Needs your attention</h2>
-            <div className="attn-row">
-              <div>
-                <strong>Arabic onboarding copy</strong>
-                <span>2 new proposals · Decision by Jun 18</span>
-              </div>
-              <Link className="mini" to="/client/proposals">Review proposals</Link>
-            </div>
-            <div className="attn-row">
-              <div>
-                <strong>Shopify storefront redesign</strong>
-                <span>Theme build due Jun 22 · Omar Nasser</span>
-              </div>
-              <Link className="mini" to="/work/shopify-redesign">Open workspace</Link>
-            </div>
-            <div className="attn-row">
-              <div>
-                <strong>Summer campaign landing page</strong>
-                <span>Draft · 2 brief details to complete</span>
-              </div>
-              <Link className="mini" to="/client/post">Resume draft</Link>
-            </div>
+            {dashboardProjects.filter((project) => project.status === "open").slice(0, 3).map((project) => {
+              const proposalCount = dashboardProposals.filter((proposal) => proposal.projectSlug === project.slug && proposal.status === "submitted").length;
+              return <div className="attn-row" key={project.id}>
+                <div><strong>{project.title}</strong><span>{proposalCount} submitted proposal{proposalCount === 1 ? "" : "s"}</span></div>
+                <Link className="mini" to={proposalCount ? "/client/proposals" : `/client/projects/${project.slug}/edit`}>{proposalCount ? "Review proposals" : "Manage project"}</Link>
+              </div>;
+            })}
+            {dashboardProjects.filter((project) => project.status === "open").length === 0 ? <p className="hint">No open projects need attention.</p> : null}
           </article>
           <article className="panel">
             <h2>Active contracts</h2>
-            <div className="spread">
-              <div>
-                <strong>Shopify storefront redesign</strong>
-                <p className="hint">Omar Nasser · Milestone 2 of 3 · $1,000 fixed</p>
-              </div>
-              <Link className="mini dark" to="/client/projects/shopify-redesign">Manage project</Link>
-            </div>
+            {dashboardContracts.filter((contract) => contract.status === "active").slice(0, 3).map((contract) => <div className="spread" key={contract.id}>
+              <div><strong>{contract.projectTitle}</strong><p className="hint">{contract.freelancerName} · ${Number(contract.amount).toFixed(2)}</p></div>
+              <Link className="mini dark" to={`/client/projects/${contract.projectSlug}`}>Manage project</Link>
+            </div>)}
+            {dashboardContracts.filter((contract) => contract.status === "active").length === 0 ? <p className="hint">No active contracts.</p> : null}
           </article>
           <article className="panel">
             <div className="spread">
               <h2>Milestone funding</h2>
-              <span className="hint">$1,000 fixed</span>
+              <span className="hint">Recorded successful payments</span>
             </div>
-            <p className="hint">Shopify storefront redesign</p>
-            <div className="fund-bar" aria-hidden="true"><i /><i /><i /></div>
-            <div className="fund-legend">
-              <span><b className="ok" /> Audit & structure<br />$250 approved</span>
-              <span><b className="amber" /> Theme build<br />$500 funded</span>
-              <span><b /> QA & handoff<br />$250 upcoming</span>
-            </div>
+            {dashboardPayments.filter((payment) => payment.status === "succeeded").slice(0, 3).map((payment) => <div className="mile spread" key={payment.id}><div><strong>{payment.milestoneTitle || payment.projectTitle}</strong><p className="hint">{payment.projectTitle} · {payment.createdAt}</p></div><b>${Number(payment.amount).toFixed(2)}</b></div>)}
+            {dashboardPayments.filter((payment) => payment.status === "succeeded").length === 0 ? <p className="hint">No successful payments recorded.</p> : null}
           </article>
         </div>
         <div className="dash-col">
           <article className="panel">
             <h2>Recent messages</h2>
-            <div className="msg">
-              <div><strong>Omar Nasser</strong><p>“I’ve shared the preview link.”</p></div>
-              <Link className="mini dark" to="/work/shopify-redesign">Open</Link>
-            </div>
-            <div className="msg">
-              <div><strong>Lina Mansour</strong><p>“Happy to share a localized sample.”</p></div>
-              <Link className="mini dark" to="/work/shopify-redesign">Open</Link>
-            </div>
+            {dashboardMessages.map((message) => <div className="msg" key={message.id}><div><strong>{message.senderName}</strong><p>{message.body}</p></div><Link className="mini dark" to={`/work/${dashboardContracts[0]?.projectSlug || ""}`}>Open</Link></div>)}
+            {dashboardMessages.length === 0 ? <p className="hint">No recent messages on active contracts.</p> : null}
           </article>
           <article className="panel">
             <h2>Recommended freelancers</h2>
-            <div className="msg">
-              <div><strong>Maya Haddad</strong><p className="hint">Product designer · $65/hr · 4.9</p></div>
-              <Link className="mini dark" to="/talent/maya">View</Link>
-            </div>
-            <div className="msg">
-              <div><strong>Lina Mansour</strong><p className="hint">Arabic copywriter · $45/hr · 4.9</p></div>
-              <Link className="mini dark" to="/talent/lina">View</Link>
-            </div>
+            {recommendedFreelancers.map((freelancer) => <div className="msg" key={freelancer.id}><div><strong>{freelancer.name}</strong><p className="hint">{freelancer.role} · ${freelancer.rate}/hr · {freelancer.rating}</p></div><Link className="mini dark" to={`/talent/${freelancer.id}`}>View</Link></div>)}
+            {recommendedFreelancers.length === 0 ? <p className="hint">No freelancer profiles are available.</p> : null}
           </article>
           <article className="panel">
             <h2>Notifications</h2>
-            <div className="msg">
-              <div><strong>Milestone funding confirmed</strong><p className="hint">$500 funded for the theme build.</p></div>
-              <Link className="mini dark" to="/notifications">View</Link>
-            </div>
+            {dashboardNotifications.map((notification) => <div className="msg" key={notification.id}><div><strong>{notification.title}</strong><p className="hint">{notification.body}</p></div><Link className="mini dark" to="/notifications">View</Link></div>)}
+            {dashboardNotifications.length === 0 ? <p className="hint">No notifications.</p> : null}
           </article>
         </div>
       </section>
@@ -175,12 +185,12 @@ const TIPS = [
 export function PostProject() {
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState({
-    title: "Shopify storefront redesign",
+    title: "",
     category: "web",
-    description: "Cedar & Co. needs a clearer product and collection browsing experience. Update our current Shopify theme and reduce friction at mobile checkout.",
-    skills: "Shopify · Liquid · Responsive development",
-    minBudget: "800",
-    maxBudget: "1200",
+    description: "",
+    skills: "",
+    minBudget: "",
+    maxBudget: "",
     durationDays: "21"
   });
   const [error, setError] = useState("");
@@ -292,11 +302,11 @@ export function PostProject() {
           {step === 6 && <>
             <h2>Review and publish your brief</h2>
             <p className="lede">Check what will be visible before publishing.</p>
-            <ReviewRow label="Shopify storefront redesign" text="Web development · E-commerce development" onEdit={() => setStep(0)} />
-            <ReviewRow label="Description" text="Refresh Cedar & Co.’s storefront and simplify checkout on mobile." onEdit={() => setStep(1)} />
-            <ReviewRow label="Required skills" text="Shopify, Liquid, responsive development" onEdit={() => setStep(2)} />
-            <ReviewRow label="Deliverables" text="Audit and collection structure; templates; checkout QA and guide." onEdit={() => setStep(3)} />
-            <ReviewRow label="Budget and timing" text="$800–$1,200 fixed · Jun 8–29 · Intermediate or expert" onEdit={() => setStep(4)} />
+            <ReviewRow label={draft.title || "Untitled project"} text={`${draft.category} · ${draft.durationDays} days`} onEdit={() => setStep(0)} />
+            <ReviewRow label="Description" text={draft.description || "No description yet."} onEdit={() => setStep(1)} />
+            <ReviewRow label="Required skills" text={draft.skills || "No skills listed."} onEdit={() => setStep(2)} />
+            <ReviewRow label="Deliverables" text="Deliverables are described in the project brief." onEdit={() => setStep(3)} />
+            <ReviewRow label="Budget and timing" text={`$${draft.minBudget || "0"}–$${draft.maxBudget || "0"} · ${draft.durationDays} days`} onEdit={() => setStep(4)} />
           </>}
           {error ? <p className="field-error" role="alert">{error}</p> : null}
           <div className="step-nav">
@@ -314,9 +324,9 @@ export function PostProject() {
             <p>{TIPS[step]}</p>
           </article>
           <article className="panel">
-            <p className="eyebrow">Cedar & Co.</p>
-            <h2>Shopify storefront redesign</h2>
-            <p className="hint">{step >= 4 ? "Web development · Fixed price · $800–$1,200" : "Web development · E-commerce development"}</p>
+            <p className="eyebrow">Draft preview</p>
+            <h2>{draft.title || "Untitled project"}</h2>
+            <p className="hint">{draft.category} · ${draft.minBudget || "0"}–${draft.maxBudget || "0"}</p>
           </article>
         </aside>
       </div>
@@ -335,14 +345,14 @@ function ReviewRow({ label, text, onEdit }) {
 
 export function ProjectPublished() {
   const [searchParams] = useSearchParams();
-  const slug = searchParams.get("slug") || "shopify-redesign";
+  const slug = searchParams.get("slug") || "";
   const [project, setProject] = useState(null);
   useEffect(() => {
     apiRequest("projects", { params: { slug } }).then((result) => setProject(result.data[0] || null)).catch(() => {});
   }, [slug]);
   const title = project?.title || "Project published successfully";
-  const budget = project?.budget || "$800–$1,200";
-  const timing = project?.timing || "3 weeks";
+  const budget = project?.budget || "Budget unavailable";
+  const timing = project?.timing || "Timing unavailable";
   return (
     <ClientShell active="/client/projects">
       <div className="ws-head">
@@ -357,7 +367,7 @@ export function ProjectPublished() {
         <article className="panel">
           <p className="ok pill-ok">Published</p>
           <h2>{title}</h2>
-          <p className="hint">{project?.categoryName || "Web development"} · {project?.client || "Cedar & Co."} · {budget} · {timing}</p>
+          <p className="hint">{project?.categoryName || "Category unavailable"} · {project?.client || "Client unavailable"} · {budget} · {timing}</p>
           <p>Freelancers can now find the brief and apply. You can edit the listing or close submissions from My projects.</p>
           <Link className="btn btn-secondary" to={`/projects/${slug}`}>View public listing</Link>
         </article>
@@ -377,21 +387,26 @@ export function ProjectPublished() {
   );
 }
 
-const PROJECT_ROWS = [
-  ["Shopify storefront redesign", "Active", "$1,000", "Milestone due Jun 22", "Open project", "/client/projects/shopify-redesign"],
-  ["Arabic onboarding copy", "Active", "$250–$400", "2 proposals to review", "View proposals", "/client/proposals"],
-  ["Summer campaign landing page", "Draft", "$600 target", "2 details missing", "Edit draft", "/client/post"],
-  ["Product catalog clean-up", "Completed", "$450", "Completed May 28", "View contract", "/client/contracts"],
-  ["Homepage copy refresh", "Closed", "$300 target", "Closed May 17", "View brief", "/projects"]
-];
-
-const BIDS = [
-  ["Omar Nasser", "Full-stack developer · 4.9 (34 reviews)", "Strongest Shopify/Liquid match; includes checkout QA.", "$1,000", "3 weeks", "Selected", "/client/proposals/omar"],
-  ["Maya Haddad", "Product designer · 4.9 (28 reviews)", "UX and prototypes; development is a separate handoff.", "$1,150", "3 weeks", "Selected", "/client/proposals/maya"],
-  ["Rami Khalil", "E-commerce developer · 4.8 (19 reviews)", "Theme migration included; checkout QA is not included.", "$900", "4 weeks", "Shortlist", "/client/proposals/rami"]
-];
-
 export function Proposals() {
+  const [bids, setBids] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState("All");
+  const [projectFilter, setProjectFilter] = useState("All");
+  const [sort, setSort] = useState("match");
+  async function loadProposals() {
+    try {
+      const [proposalResult, projectResult] = await Promise.all([apiRequest("proposals"), apiRequest("projects", { params: { mine: "1" } })]);
+      setBids(proposalResult.data); setProjects(projectResult.data); setError("");
+    }
+    catch (requestError) { setError(requestError.message); }
+  }
+  useEffect(() => { loadProposals(); }, []);
+  const visibleBids = bids.filter((proposal) => (filter === "All" || proposal.status === filter) && (projectFilter === "All" || proposal.projectSlug === projectFilter)).sort((a, b) => sort === "price" ? a.amount - b.amount : sort === "newest" ? new Date(b.createdAt) - new Date(a.createdAt) : 0);
+  async function updateProposal(id, status) {
+    try { await apiRequest("proposals", { method: "PATCH", body: { id, status } }); await loadProposals(); }
+    catch (requestError) { setError(requestError.message); }
+  }
   return (
     <ClientShell active="/client/proposals">
       <div className="ws-head">
@@ -400,47 +415,59 @@ export function Proposals() {
           <h1>Received proposals</h1>
           <p className="lede">Review bids using the same scope, dates, and cost breakdown.</p>
         </div>
-        <Link className="btn btn-primary" to="/client/compare">Compare selected (2)</Link>
+        <Link className="btn btn-primary" to="/client/compare">Compare proposals</Link>
       </div>
       <div className="pair">
         <label className="field"><span>Project</span>
-          <select className="control" defaultValue="Shopify storefront redesign"><option>Shopify storefront redesign</option><option>Arabic onboarding copy</option></select>
+          <select className="control" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}><option value="All">All projects</option>{projects.map((project) => <option key={project.id} value={project.slug}>{project.title}</option>)}</select>
         </label>
         <label className="field"><span>Sort by</span>
-          <select className="control" defaultValue="Best match"><option>Best match</option><option>Price</option><option>Newest</option></select>
+          <select className="control" value={sort} onChange={(event) => setSort(event.target.value)}><option value="match">Best match</option><option value="price">Price</option><option value="newest">Newest</option></select>
         </label>
       </div>
       <div className="filter-pills">
-        {["All 3", "Shortlisted 2", "New 1", "Archived"].map((name, i) => <button key={name} type="button" className={i === 0 ? "on" : ""}>{name}</button>)}
+        {["All", "submitted", "shortlisted", "accepted", "rejected"].map((status) => <button key={status} type="button" className={filter === status ? "on" : ""} onClick={() => setFilter(status)}>{status === "All" ? `All (${bids.length})` : `${status} (${bids.filter((proposal) => proposal.status === status).length})`}</button>)}
       </div>
       <article className="tip">
-        <strong>Suggested shortlist</strong>
-        <p>Omar matches implementation and QA. Maya matches exploratory UX. Compare what each has priced before deciding.</p>
+        <strong>Compare proposals consistently</strong>
+        <p>Review each proposal against the project scope, budget, timing, and deliverables before making a decision.</p>
       </article>
       <div className="stack" style={{ marginTop: 12 }}>
-        {BIDS.map((bid) => (
-          <article className="panel bid" key={bid[0]}>
+        {error ? <p className="field-error" role="alert">{error}</p> : null}
+        {visibleBids.map((proposal) => (
+          <article className="panel bid" key={proposal.id}>
             <div>
-              <strong>{bid[0]}</strong>
-              <p className="hint">{bid[1]}</p>
-              <p>{bid[2]}</p>
+              <strong>{proposal.freelancerName}</strong>
+              <p className="hint">{proposal.freelancerRole} · {proposal.rating} ({proposal.reviews} reviews)</p>
+              <p>{proposal.coverLetter}</p>
             </div>
             <div>
-              <strong>{bid[3]}</strong>
-              <p className="hint">{bid[4]}</p>
+              <strong>${proposal.amount}</strong>
+              <p className="hint">{proposal.estimatedDays} days</p>
             </div>
-            <button className="mini" type="button">{bid[5]}</button>
-            <Link className="mini dark" to={bid[6]}>View proposal</Link>
+            <button className="mini" type="button" onClick={() => updateProposal(proposal.id, proposal.status === "shortlisted" ? "submitted" : "shortlisted")}>{proposal.status === "shortlisted" ? "Shortlisted" : "Shortlist"}</button>
+            <Link className="mini dark" to={`/client/proposals/${proposal.id}`}>View proposal</Link>
+            <button className="mini" type="button" onClick={() => updateProposal(proposal.id, "accepted")}>Accept & hire</button>
+            <button className="mini" type="button" onClick={() => updateProposal(proposal.id, "rejected")}>Decline</button>
           </article>
         ))}
+        {!error && bids.length === 0 ? <p className="panel">No proposals have been submitted for your projects yet.</p> : null}
       </div>
     </ClientShell>
   );
 }
 
 export function MyProjects() {
-  const [filter, setFilter] = useState("All 5");
-  const filters = ["All 5", "Active 2", "Draft 1", "Completed 1", "Closed 1"];
+  const [filter, setFilter] = useState("All");
+  const [projects, setProjects] = useState([]);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("recent");
+  useEffect(() => { apiRequest("projects", { params: { mine: "1" } }).then(({ data }) => setProjects(data)).catch(() => setProjects([])); }, []);
+  const filteredProjects = projects
+    .filter((project) => filter === "All" || project.status === filter)
+    .filter((project) => project.title.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => sort === "budget" ? b.maxBudget - a.maxBudget : sort === "status" ? a.status.localeCompare(b.status) : new Date(b.createdAt) - new Date(a.createdAt));
+  const filters = [["All", "All"], ...["open", "inProgress", "inReview", "completed", "cancelled"].map((status) => [status, status === "inProgress" ? "In progress" : status === "inReview" ? "In review" : status[0].toUpperCase() + status.slice(1)])];
   return (
     <ClientShell>
       <div className="ws-head">
@@ -452,101 +479,90 @@ export function MyProjects() {
         <Link className="btn btn-primary" to="/client/post">Post a project</Link>
       </div>
       <div className="filter-pills">
-        {filters.map((name) => <button key={name} type="button" className={filter === name ? "on" : ""} onClick={() => setFilter(name)}>{name}</button>)}
+        {filters.map(([status, label]) => <button key={status} type="button" className={filter === status ? "on" : ""} onClick={() => setFilter(status)}>{label} ({status === "All" ? projects.length : projects.filter((project) => project.status === status).length})</button>)}
       </div>
       <div className="pair">
-        <label className="field"><span>Search projects</span><input className="control" placeholder="Title or freelancer" /></label>
+        <label className="field"><span>Search projects</span><input className="control" placeholder="Title or freelancer" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <label className="field"><span>Sort by</span>
-          <select className="control" defaultValue="Recently updated"><option>Recently updated</option><option>Budget</option><option>Status</option></select>
+          <select className="control" value={sort} onChange={(event) => setSort(event.target.value)}><option value="recent">Recently updated</option><option value="budget">Budget</option><option value="status">Status</option></select>
         </label>
       </div>
       <div className="table-card">
         <div className="table-head"><span>Project</span><span>Status</span><span>Budget</span><span>Activity</span><span>Manage</span></div>
-        {PROJECT_ROWS.filter((row) => filter.startsWith("All") || row[1] === filter.split(" ")[0]).map((row) => (
-          <div className="table-row" key={row[0]}>
-            <strong>{row[0]}</strong>
-            <span>{row[1]}</span>
-            <span>{row[2]}</span>
-            <span>{row[3]}</span>
-            <Link className="mini dark" to={row[5]}>{row[4]}</Link>
+        {filteredProjects.map((project) => (
+          <div className="table-row" key={project.id}>
+            <strong>{project.title}</strong>
+            <span>{project.status}</span>
+            <span>{project.budget}</span>
+            <span>{project.createdAt}</span>
+            <Link className="mini dark" to={`/client/projects/${project.slug}/edit`}>Manage project</Link>
           </div>
         ))}
+        {filteredProjects.length === 0 ? <p className="hint">No projects match this filter.</p> : null}
       </div>
     </ClientShell>
   );
 }
 
-const MILES = [
-  ["01 Audit & structure", "Jun 12 · Store audit and collection structure · $250 · Approved"],
-  ["02 Theme build", "Jun 22 · Product and collection templates · $500 · In progress"],
-  ["03 QA & handoff", "Jun 29 · Mobile checkout QA and handoff guide · $250 · Upcoming"]
-];
-
-function Miles({ items }) {
-  return items.map(([title, text]) => (
-    <div className="mile" key={title}><strong>{title}</strong><p className="hint">{text}</p></div>
-  ));
-}
-
 export function ManageProject() {
+  const { id } = useParams();
+  const [project, setProject] = useState(null);
+  const [contract, setContract] = useState(null);
+  const [proposals, setProposals] = useState([]);
+  const [steps, setSteps] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([
+      apiRequest("projects", { params: { mine: "1", slug: id } }), apiRequest("contracts"),
+      apiRequest("proposals", { params: { project: id } }), apiRequest("steps", { params: { project: id } })
+    ]).then(([projects, contracts, proposalRows, milestoneRows]) => {
+      setProject(projects.data[0] || null);
+      setContract(contracts.data.find((item) => item.projectSlug === id) || null);
+      setProposals(proposalRows.data);
+      setSteps(milestoneRows.data);
+    }).catch((requestError) => setError(requestError.message));
+  }, [id]);
   return (
     <ClientShell active="/client/projects">
       <div className="ws-head">
         <div>
-          <p className="eyebrow">My projects / Active contract</p>
-          <h1>Shopify storefront redesign</h1>
-          <p className="lede">Omar Nasser · Cedar & Co. · Fixed contract $1,000 · Jun 8–29</p>
+          <p className="eyebrow">My projects / {contract ? "Active contract" : "Project brief"}</p>
+          <h1>{project?.title || "Project"}</h1>
+          <p className="lede">{contract ? `${contract.freelancerName} · ${contract.status} · $${Number(contract.amount).toFixed(2)}` : project?.budget || "Loading project details…"}</p>
         </div>
-        <Link className="btn btn-primary" to="/work/shopify-redesign">Open workspace</Link>
+        {contract ? <Link className="btn btn-primary" to={`/work/${id}`}>Open workspace</Link> : null}
       </div>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="tabs">
         <span className="on">Overview</span>
-        <Link to="/client/proposals">Proposals 3</Link>
-        <span>Milestones 3</span>
+        <Link to="/client/proposals">Proposals {proposals.length}</Link>
+        <span>Milestones {steps.length}</span>
         <span>Activity</span>
       </div>
       <div className="brief-layout">
         <div className="stack">
           <article className="panel">
             <h2>Project timeline</h2>
-            <p className="hint">1 of 3 milestones approved · $250 paid · $500 funded</p>
-            <Miles items={MILES} />
+            <p className="hint">{project?.status || ""} · {project?.durationDays ? `${project.durationDays} days` : ""}</p>
+            {steps.map((step) => <div className="mile" key={step.id}><strong>{step.title}</strong><p className="hint">{step.status} · ${Number(step.amount).toFixed(2)} · {step.dueDate || "No due date"} · payment {step.paymentStatus}</p><p>{step.description}</p></div>)}
+            {steps.length === 0 ? <p className="hint">No milestones have been recorded for this project.</p> : null}
           </article>
           <article className="panel">
-            <h2>Recent activity</h2>
-            <div className="review-row">
-              <div>
-                <strong>Jun 14 · Omar shared a theme preview</strong>
-                <p className="hint">Collection templates v2 added to Shared files.</p>
-              </div>
-              <Link className="btn btn-line" to="/work/shopify-redesign/files">View file</Link>
-            </div>
-            <div className="review-row">
-              <div>
-                <strong>Jun 12 · Samira approved Audit & structure</strong>
-                <p className="hint">First milestone payment released.</p>
-              </div>
-              <Link className="btn btn-line" to="/client/invoices/jbx-2026-0184">View receipt</Link>
-            </div>
+            <h2>Project brief</h2><p>{project?.summary || "Project details are not available."}</p>
+            <p className="hint">{project?.categoryName} · {project?.budget} · {project?.timing}</p>
           </article>
         </div>
         <aside className="stack">
           <article className="panel">
             <h2>Assigned freelancer</h2>
-            <div className="review-row" style={{ borderTop: 0 }}>
-              <div>
-                <strong>Omar Nasser</strong>
-                <p className="hint">Full-stack developer · 4.9 (34 reviews)</p>
-              </div>
-              <Link className="btn btn-line" to="/work/shopify-redesign">Message</Link>
-            </div>
+            {contract ? <div className="review-row" style={{ borderTop: 0 }}><div><strong>{contract.freelancerName}</strong><p className="hint">Active contract · ${Number(contract.amount).toFixed(2)}</p></div><Link className="btn btn-line" to={`/work/${id}/messages`}>Message</Link></div> : <p className="hint">No freelancer is assigned yet.</p>}
           </article>
           <article className="panel">
             <h2>Project controls</h2>
             <p>Brief changes are separate from changes to an active contract’s scope, price, or dates.</p>
-            <Link className="btn btn-line" to="/client/projects/shopify-redesign/edit">Edit project details</Link>
-            <Link className="btn btn-line" to="/client/proposals">View 3 proposals</Link>
-            <Link className="btn btn-line" to="/client/contracts">Manage contract</Link>
+            <Link className="btn btn-line" to={`/client/projects/${id}/edit`}>Edit project details</Link>
+            <Link className="btn btn-line" to="/client/proposals">View {proposals.length} proposals</Link>
+            {contract ? <Link className="btn btn-line" to={`/work/${id}/contract`}>Manage contract</Link> : null}
           </article>
         </aside>
       </div>
@@ -555,6 +571,34 @@ export function ManageProject() {
 }
 
 export function EditProject() {
+  const { id } = useParams();
+  const [project, setProject] = useState(null);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    apiRequest("projects", { params: { mine: "1", slug: id } }).then(({ data }) => {
+      if (!data[0]) throw new Error("Project not found for this client account.");
+      setProject(data[0]);
+    }).catch((requestError) => setError(requestError.message));
+  }, [id]);
+  async function saveProject(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      await apiRequest("projects", { method: "POST", body: {
+        slug: id,
+        title: form.get("title"),
+        category: form.get("category"),
+        description: form.get("description"),
+        skills: form.get("skills"),
+        minBudget: form.get("minBudget"),
+        maxBudget: form.get("maxBudget"),
+        durationDays: form.get("durationDays")
+      } });
+      setProject((current) => ({ ...current, title: form.get("title"), summary: form.get("description"), minBudget: Number(form.get("minBudget")), maxBudget: Number(form.get("maxBudget")), durationDays: Number(form.get("durationDays")) }));
+      setSaved(true); setError("");
+    } catch (requestError) { setSaved(false); setError(requestError.message); }
+  }
   return (
     <ClientShell active="/client/projects">
       <div className="ws-head">
@@ -563,28 +607,31 @@ export function EditProject() {
           <h1>Edit project</h1>
           <p className="lede">Update the public brief without changing the current contract.</p>
         </div>
-        <Link className="btn btn-primary" to="/client/projects/shopify-redesign">Save changes</Link>
+        <button className="btn btn-primary" type="submit" form="edit-project-form" disabled={!project}>Save changes</button>
       </div>
       <div className="brief-layout">
-        <form className="panel">
+        <form key={project?.id || "loading"} id="edit-project-form" className="panel" onSubmit={saveProject}>
           <h2>Project information</h2>
-          <label className="field"><span>Project title</span><input className="control" defaultValue="Shopify storefront redesign" /></label>
+          <label className="field"><span>Project title</span><input className="control" name="title" defaultValue={project?.title || ""} required /></label>
           <label className="field"><span>Category</span>
-            <select className="control" defaultValue="Web development / E-commerce"><option>Web development / E-commerce</option></select>
+            <select className="control" name="category" defaultValue={project?.category || "web"}><option value="web">Web development</option><option value="design">Design & creative</option><option value="writing">Writing & translation</option></select>
           </label>
-          <label className="field"><span>Description</span><textarea className="control" defaultValue="Refresh Cedar & Co.’s Shopify storefront and simplify checkout on mobile." /></label>
-          <label className="field"><span>Required skills</span><input className="control" defaultValue="Shopify, Liquid, responsive development" /></label>
-          <label className="field"><span>Deliverables</span><textarea className="control" defaultValue="Collection and product templates, mobile checkout QA, and handoff guide." /></label>
+          <label className="field"><span>Description</span><textarea className="control" name="description" defaultValue={project?.summary || ""} required /></label>
+          <label className="field"><span>Required skills</span><input className="control" name="skills" defaultValue={(project?.skills || []).join(", ")} /></label>
           <div className="pair">
-            <label className="field"><span>Budget</span><input className="control" defaultValue="$800–$1,200" /></label>
-            <label className="field"><span>Timeline</span><input className="control" defaultValue="3 weeks · Jun 8–29" /></label>
+            <label className="field"><span>Minimum budget</span><input className="control" name="minBudget" defaultValue={project?.minBudget ?? ""} inputMode="decimal" required /></label>
+            <label className="field"><span>Maximum budget</span><input className="control" name="maxBudget" defaultValue={project?.maxBudget ?? ""} inputMode="decimal" required /></label>
           </div>
+          <label className="field"><span>Duration in days</span><input className="control" name="durationDays" defaultValue={project?.durationDays ?? ""} type="number" min="1" max="365" /></label>
+          {error ? <p className="field-error">{error}</p> : null}
+          {saved ? <p className="ok-line">Project changes saved.</p> : null}
+          <button className="btn btn-primary" type="submit">Save changes</button>
         </form>
         <aside className="stack">
           <article className="panel">
             <h2>Updating a live brief</h2>
             <p>New applicants will see your changes. Existing proposals are not repriced automatically.</p>
-            <Link className="btn btn-line" to="/projects/shopify-redesign">Preview changes</Link>
+            {project ? <Link className="btn btn-line" to={`/projects/${project.slug}`}>Preview changes</Link> : null}
           </article>
           <article className="panel">
             <p className="eyebrow">After saving</p>
@@ -597,101 +644,57 @@ export function EditProject() {
   );
 }
 
-const PROPOSAL_PEOPLE = {
-  omar: {
-    kicker: "Omar Nasser",
-    sub: "Shopify storefront redesign · Submitted Jun 4 · Shortlisted",
-    role: "Full-stack developer · 4.9 (34 reviews) · $70/hr",
-    skills: ["Shopify", "Liquid", "React"],
-    profile: "/talent/omar",
-    letter: "Hi Samira, I can simplify product discovery and mobile checkout while keeping your current theme. I’ll stage the update so you can review changes before they go live.",
-    steps: ["Audit collections and mobile checkout friction.", "Update templates in a staging theme.", "Test checkout and hand off a short update guide."],
-    miles: [
-      ["01 Audit & structure", "Jun 12 · Store audit and collection structure · $250"],
-      ["02 Theme build", "Jun 22 · Product and collection templates · $500"],
-      ["03 QA & handoff", "Jun 29 · Mobile checkout QA and handoff guide · $250"]
-    ],
-    bid: "$1,000",
-    when: "3 weeks · Jun 8–29 · 3 milestones",
-    scope: "Implementation and checkout QA included. Ongoing maintenance not included."
-  },
-  maya: {
-    kicker: "Maya Haddad",
-    sub: "Shopify storefront redesign · Shortlisted",
-    role: "Product designer · 4.9 (28 reviews) · $65/hr",
-    skills: ["Figma", "UX research", "Prototyping"],
-    profile: "/talent/maya",
-    letter: "UX and prototypes; development is a separate handoff.",
-    steps: [],
-    miles: [],
-    bid: "$1,150",
-    when: "3 weeks · Jun 10–Jul 1",
-    scope: "UX review, prototypes, design handoff. Development not included."
-  },
-  rami: {
-    kicker: "Rami Khalil",
-    sub: "Shopify storefront redesign · New",
-    role: "E-commerce developer · 4.8 (19 reviews) · $60/hr",
-    skills: ["Shopify", "Liquid", "JavaScript"],
-    profile: "/talent",
-    letter: "Theme migration included; checkout QA is not included.",
-    steps: [],
-    miles: [],
-    bid: "$900",
-    when: "4 weeks · Jun 10–Jul 8",
-    scope: "Theme and migration. Mobile checkout QA not included."
-  }
-};
-
 export function ProposalDetail() {
   const { id } = useParams();
-  const p = PROPOSAL_PEOPLE[id] || PROPOSAL_PEOPLE.omar;
+  const [proposal, setProposal] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    apiRequest("proposals").then(({ data }) => {
+      const current = data.find((item) => String(item.id) === id);
+      if (!current) throw new Error("Proposal not found.");
+      setProposal(current);
+    }).catch((requestError) => setError(requestError.message));
+  }, [id]);
+  async function updateStatus(status) {
+    try { await apiRequest("proposals", { method: "PATCH", body: { id: proposal.id, status } }); setProposal((current) => ({ ...current, status })); setError(""); }
+    catch (requestError) { setError(requestError.message); }
+  }
   return (
     <ClientShell active="/client/proposals">
       <div className="ws-head">
         <div>
-          <p className="eyebrow">Received proposals / {p.kicker}</p>
+          <p className="eyebrow">Received proposals / {proposal?.freelancerName || "Proposal"}</p>
           <h1>Proposal details</h1>
-          <p className="lede">{p.sub}</p>
+          <p className="lede">{proposal ? `${proposal.projectTitle} · ${proposal.status} · ${proposal.createdAt}` : "Loading proposal…"}</p>
         </div>
       </div>
-      <div className="brief-layout">
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {proposal ? <div className="brief-layout">
         <div className="stack">
           <article className="panel">
             <h2>Freelancer summary</h2>
             <div className="review-row" style={{ borderTop: 0 }}>
               <div>
-                <strong>{p.kicker}</strong>
-                <p className="hint">{p.role}</p>
-                <div className="chips" style={{ marginTop: 8 }}>{p.skills.map((s) => <span className="chip" key={s}>{s}</span>)}</div>
+                <strong>{proposal.freelancerName}</strong>
+                <p className="hint">{proposal.freelancerRole} · {proposal.rating} ({proposal.reviews} reviews) · ${proposal.hourlyRate}/hr</p>
               </div>
-              <Link className="btn btn-line" to={p.profile}>View profile</Link>
+              <Link className="btn btn-line" to={`/talent/${proposal.freelancerSlug}`}>View profile</Link>
             </div>
           </article>
           <article className="panel">
             <h2>Cover letter</h2>
-            <p>{p.letter}</p>
-            {p.steps.length ? <>
-              <h2>Proposed approach</h2>
-              <ol>{p.steps.map((s) => <li key={s}>{s}</li>)}</ol>
-            </> : null}
+            <p>{proposal.coverLetter}</p>
           </article>
-          {p.miles.length ? (
-            <article className="panel">
-              <h2>Timeline and pricing breakdown</h2>
-              <Miles items={p.miles} />
-            </article>
-          ) : null}
         </div>
         <article className="panel">
-          <h2>Fixed bid · {p.bid}</h2>
-          <p className="hint">{p.when}</p>
-          <p>{p.scope}</p>
-          <Link className="btn btn-primary" to="/client/hire">Accept & review hire</Link>
-          <Link className="btn btn-line" to="/work/shopify-redesign">Message {p.kicker.split(" ")[0]}</Link>
-          <Link className="btn btn-line" to="/client/proposals">Decline proposal</Link>
+          <h2>Proposal · ${Number(proposal.amount).toFixed(2)}</h2>
+          <p className="hint">Estimated delivery: {proposal.estimatedDays} days</p>
+          <p>Status: {proposal.status}</p>
+          {proposal.status !== "accepted" ? <button className="btn btn-primary" type="button" onClick={() => updateStatus("accepted")}>Accept & create contract</button> : null}
+          <Link className="btn btn-line" to={`/work/${proposal.projectSlug}/messages`}>Open project messages</Link>
+          {proposal.status !== "rejected" ? <button className="btn btn-line" type="button" onClick={() => updateStatus("rejected")}>Decline proposal</button> : null}
         </article>
-      </div>
+      </div> : null}
     </ClientShell>
   );
 }
@@ -728,126 +731,147 @@ function Matrix({ label, rows, people, links }) {
 }
 
 export function CompareProposals() {
+  const [proposals, setProposals] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => { apiRequest("proposals").then(({ data }) => setProposals(data.slice(0, 3))).catch((requestError) => setError(requestError.message)); }, []);
+  const people = proposals.map((proposal) => proposal.freelancerName);
+  const links = proposals.map((proposal) => `/client/proposals/${proposal.id}`);
   return (
     <ClientShell active="/client/proposals">
       <div className="ws-head">
         <div>
           <p className="eyebrow">Received proposals / Comparison</p>
           <h1>Compare proposals</h1>
-          <p className="lede">Compare bids for Shopify storefront redesign using the same scope and milestones.</p>
+          <p className="lede">Compare submitted bids from your account using the same project details.</p>
         </div>
-        <Link className="btn btn-primary" to="/client/proposals">Add proposal</Link>
+        <Link className="btn btn-primary" to="/client/proposals">Back to proposals</Link>
       </div>
-      <article className="tip">
-        <p className="eyebrow">Cedar & Co. · Fixed price estimate $800–$1,200</p>
-        <p>Compare what each price includes. A lower bid may leave part of the brief unpriced.</p>
-      </article>
-      <Matrix
-        label="Freelancer"
-        people={["Omar Nasser", "Maya Haddad", "Rami Khalil"]}
-        links={["/client/proposals/omar", "/client/proposals/maya", "/client/proposals/rami"]}
-        rows={[
-          ["Bid and duration", "$1,000 · 3 weeks", "$1,150 · 3 weeks", "$900 · 4 weeks"],
-          ["Included deliverables", "Theme, mobile QA, handoff", "UX review, prototypes, design handoff", "Theme and migration"],
-          ["Skills", "Shopify · Liquid · React", "Figma · UX research · Prototyping", "Shopify · Liquid · JavaScript"],
-          ["Rating", "4.9 (34)", "4.9 (28)", "4.8 (19)"],
-          ["Proposed timing", "Jun 8–29", "Jun 10–Jul 1", "Jun 10–Jul 8"],
-          ["Scope to clarify", "Ongoing maintenance", "Development not included", "Mobile checkout QA not included"]
-        ]}
-      />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {proposals.length === 0 ? <p className="panel">No proposals are available to compare.</p> : (
+        <Matrix
+          label="Freelancer"
+          people={people}
+          links={links}
+          rows={[
+            ["Project", ...proposals.map((proposal) => proposal.projectTitle)],
+            ["Bid and duration", ...proposals.map((proposal) => `$${Number(proposal.amount).toFixed(2)} · ${proposal.estimatedDays} days`)],
+            ["Status", ...proposals.map((proposal) => proposal.status)],
+            ["Role", ...proposals.map((proposal) => proposal.freelancerRole || "—")],
+            ["Rating", ...proposals.map((proposal) => `${proposal.rating} (${proposal.reviews})`)],
+            ["Hourly rate", ...proposals.map((proposal) => `$${proposal.hourlyRate}/hr`)]
+          ]}
+        />
+      )}
     </ClientShell>
   );
 }
 
 export function CompareFreelancers() {
+  const [peopleRows, setPeopleRows] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([apiRequest("saved"), apiRequest("freelancers")]).then(([saved, talent]) => {
+      const slugs = saved.data.filter((item) => item.type === "freelancer").map((item) => item.slug);
+      setPeopleRows(talent.data.filter((person) => slugs.includes(person.id)).slice(0, 3));
+    }).catch((requestError) => setError(requestError.message));
+  }, []);
   return (
     <ClientShell active="/client/saved">
       <div className="ws-head">
         <div>
           <p className="eyebrow">Saved freelancers / Comparison</p>
           <h1>Compare freelancers</h1>
-          <p className="lede">Compare shortlisted talent on professional fit, evidence, and availability.</p>
+          <p className="lede">Compare saved talent using the profiles stored in the database.</p>
         </div>
         <Link className="btn btn-primary" to="/talent">Add candidate</Link>
       </div>
-      <article className="tip">
-        <p className="eyebrow">Smart talent shortlist · 3 of 3 slots</p>
-        <p>Priority skills for your storefront project: Shopify, mobile UX, and checkout QA.</p>
-      </article>
-      <Matrix
-        label="Freelancer"
-        people={["Omar Nasser", "Maya Haddad", "Rami Khalil"]}
-        links={["/client/proposals/omar", "/client/proposals/maya", "/client/proposals/rami"]}
-        rows={[
-          ["Strongest fit", "Shopify implementation", "Mobile UX and prototypes", "Theme migration"],
-          ["Skills", "Shopify · Liquid · React", "Figma · UX research · Prototyping", "Shopify · Liquid · JavaScript"],
-          ["Experience", "7 years", "6 years", "5 years"],
-          ["Rating", "4.9 (34 reviews)", "4.9 (28 reviews)", "4.8 (19 reviews)"],
-          ["Pricing", "$70/hr", "$65/hr", "$60/hr"],
-          ["Availability", "Starts Jun 8", "Starts Jun 10", "Starts Jun 10"],
-          ["Portfolio highlight", "Northline Shopify rebuild", "Cedar retail checkout study", "Market Row theme migration"]
-        ]}
-      />
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {peopleRows.length === 0 ? <p className="panel">Save freelancers before comparing them.</p> : (
+        <Matrix
+          label="Freelancer"
+          people={peopleRows.map((person) => person.name)}
+          links={peopleRows.map((person) => `/talent/${person.id}`)}
+          rows={[
+            ["Role", ...peopleRows.map((person) => person.role)],
+            ["Skills", ...peopleRows.map((person) => (person.skills || []).join(" · ") || "—")],
+            ["City", ...peopleRows.map((person) => person.city || "—")],
+            ["Rating", ...peopleRows.map((person) => `${person.rating} (${person.reviews} reviews)`)],
+            ["Pricing", ...peopleRows.map((person) => `$${person.rate}/hr`)],
+            ["Availability", ...peopleRows.map((person) => person.availability)]
+          ]}
+        />
+      )}
     </ClientShell>
   );
 }
 
 export function SavedFreelancers() {
-  const [filter, setFilter] = useState("Storefront refresh 2");
+  const { toggleSave } = useJobex();
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([apiRequest("saved"), apiRequest("freelancers")]).then(([saved, talent]) => {
+      const slugs = new Set(saved.data.filter((item) => item.type === "freelancer").map((item) => item.slug));
+      setRows(talent.data.filter((person) => slugs.has(person.id)));
+    }).catch((requestError) => setError(requestError.message));
+  }, []);
   return (
     <ClientShell>
       <div className="ws-head">
         <div>
           <p className="eyebrow">Client workspace</p>
           <h1>Saved freelancers</h1>
-          <p className="lede">Organize people around your hiring needs and compare up to three candidates.</p>
+          <p className="lede">Saved profiles are loaded from your account shortlist.</p>
         </div>
-        <Link className="btn btn-primary" to="/client/talent">Compare selected (2)</Link>
+        <Link className="btn btn-primary" to="/client/talent">Compare saved</Link>
       </div>
-      <div className="filter-pills">
-        {["Storefront refresh 2", "Localization bench 1", "All saved 3"].map((name) => (
-          <button key={name} type="button" className={filter === name ? "on" : ""} onClick={() => setFilter(name)}>{name}</button>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      <div className="stack">
+        {rows.map((person) => (
+          <article className="panel" key={person.id}>
+            <div className="review-row" style={{ borderTop: 0 }}>
+              <div><strong>{person.name}</strong><p className="hint">{person.role} · {(person.skills || []).join(", ")} · ${person.rate}/hr · {person.rating} ({person.reviews})</p></div>
+              <span className="step-nav-end">
+                <Link className="btn btn-line" to={`/talent/${person.id}`}>View profile</Link>
+                <Link className="btn btn-line" to={`/client/invite?freelancer=${person.id}`}>Invite</Link>
+                <button className="btn btn-line" type="button" onClick={() => { toggleSave("people", person.id); setRows((current) => current.filter((item) => item.id !== person.id)); }}>Remove</button>
+              </span>
+            </div>
+          </article>
         ))}
-      </div>
-      <div className="brief-layout">
-        <div className="stack">
-          {(filter !== "Localization bench 1") && (
-            <article className="panel">
-              <h2>Storefront refresh</h2>
-              <div className="review-row" style={{ borderTop: 0 }}>
-                <div><strong>Omar Nasser</strong><p className="hint">Full-stack developer · Shopify, Liquid · $70/hr · 4.9 (34)</p></div>
-                <button className="btn btn-line" type="button">Remove</button>
-              </div>
-              <label className="field"><span>Private note · Omar</span><input className="control" defaultValue="Implementation and QA fit. Ask about post-launch support." /></label>
-              <div className="review-row">
-                <div><strong>Maya Haddad</strong><p className="hint">Product designer · Figma, UX research · $65/hr · 4.9 (28)</p></div>
-                <button className="btn btn-line" type="button">Remove</button>
-              </div>
-              <label className="field"><span>Private note · Maya</span><input className="control" defaultValue="Strong checkout prototype examples. Confirm development handoff." /></label>
-            </article>
-          )}
-          {(filter === "Storefront refresh 2" || filter === "All saved 3" || filter === "Localization bench 1") && (
-            <article className="panel">
-              <h2>Localization bench</h2>
-              <div className="review-row" style={{ borderTop: 0 }}>
-                <div><strong>Lina Mansour</strong><p className="hint">Arabic copywriter · Localization · $45/hr · 4.9 (21)</p></div>
-                <button className="btn btn-line" type="button">Remove</button>
-              </div>
-            </article>
-          )}
-        </div>
-        <article className="tip">
-          <h2>Shortlist suggestions</h2>
-          <p>Omar covers implementation. Maya covers product discovery and prototyping. Keep them together to compare scope and invite the right person.</p>
-          <Link className="btn btn-line" to="/talent">Find more talent</Link>
-          <button className="btn btn-line" type="button">New collection</button>
-        </article>
+        {rows.length === 0 ? <p className="panel">No freelancers are saved on this account.</p> : null}
       </div>
     </ClientShell>
   );
 }
 
 export function InviteFreelancer() {
+  const [searchParams] = useSearchParams();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [projects, setProjects] = useState([]);
+  const [freelancers, setFreelancers] = useState([]);
+  const [freelancerSlug, setFreelancerSlug] = useState(searchParams.get("freelancer") || "");
+  useEffect(() => {
+    Promise.all([apiRequest("projects", { params: { mine: "1" } }), apiRequest("freelancers")]).then(([projectResult, talentResult]) => {
+      setProjects(projectResult.data.filter((project) => project.status === "open"));
+      setFreelancers(talentResult.data);
+      if (!searchParams.get("freelancer") && talentResult.data[0]) setFreelancerSlug(talentResult.data[0].id);
+    }).catch((requestError) => setError(requestError.message));
+  }, [searchParams]);
+  const freelancer = freelancers.find((person) => person.id === freelancerSlug) || null;
+  async function sendInvitation(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      await apiRequest("invitations", { method: "POST", body: {
+        projectSlug: form.get("projectSlug"),
+        freelancerSlug: form.get("freelancerSlug"),
+        message: form.get("message")
+      } });
+      setMessage("Invitation saved and sent to the freelancer."); setError("");
+    } catch (requestError) { setMessage(""); setError(requestError.message); }
+  }
   return (
     <ClientShell active="/client/saved">
       <div className="ws-head">
@@ -858,20 +882,31 @@ export function InviteFreelancer() {
         </div>
       </div>
       <div className="brief-layout">
-        <form className="panel" onSubmit={(e) => e.preventDefault()}>
-          <div className="review-row" style={{ borderTop: 0 }}>
+        <form className="panel" onSubmit={sendInvitation}>
+          <label className="field"><span>Freelancer</span>
+            <select className="control" name="freelancerSlug" value={freelancerSlug} onChange={(event) => setFreelancerSlug(event.target.value)} required>
+              <option value="">Select a freelancer</option>
+              {freelancers.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+            </select>
+          </label>
+          {freelancer ? <div className="review-row" style={{ borderTop: 0 }}>
             <div>
-              <strong>Omar Nasser</strong>
-              <p className="hint">Full-stack developer · $70/hr · 4.9 (34 reviews)</p>
+              <strong>{freelancer.name}</strong>
+              <p className="hint">{freelancer.role} · ${freelancer.rate}/hr · {freelancer.rating} ({freelancer.reviews} reviews)</p>
             </div>
-            <Link className="btn btn-line" to="/talent/omar">View profile</Link>
-          </div>
+            <Link className="btn btn-line" to={`/talent/${freelancer.id}`}>View profile</Link>
+          </div> : null}
           <label className="field"><span>Select a project</span>
-            <select className="control" defaultValue="Shopify storefront redesign"><option>Shopify storefront redesign</option><option>Arabic onboarding copy</option></select>
+            <select className="control" name="projectSlug" required>
+              <option value="">Select a project</option>
+              {projects.map((project) => <option key={project.slug} value={project.slug}>{project.title}</option>)}
+            </select>
           </label>
           <label className="field"><span>Invitation message</span>
-            <textarea className="control" defaultValue="Hi Omar — we’re refreshing the Cedar & Co. Shopify storefront. I’d like you to review the brief and let us know if you’re available for a three-week engagement." />
+            <textarea className="control" name="message" required placeholder="Write a short invitation for this brief." />
           </label>
+          {error ? <p className="field-error">{error}</p> : null}
+          {message ? <p className="ok-line">{message}</p> : null}
           <div className="form-actions">
             <p className="hint">Invitation is not a contract</p>
             <span>
@@ -882,8 +917,8 @@ export function InviteFreelancer() {
         </form>
         <article className="panel">
           <p className="eyebrow">After sending</p>
-          <h2>Invitation sent</h2>
-          <p>Omar can review your brief, ask questions, or send a proposal. Track the response in Received proposals.</p>
+          <h2>Invitation saved</h2>
+          <p>The freelancer can review your brief and send a proposal. Track responses in Received proposals.</p>
           <Link className="btn btn-line" to="/client/proposals">View proposal inbox</Link>
         </article>
       </div>
@@ -892,65 +927,76 @@ export function InviteFreelancer() {
 }
 
 export function HireFreelancer() {
+  const [searchParams] = useSearchParams();
+  const nav = useNavigate();
+  const [proposals, setProposals] = useState([]);
+  const [selectedId, setSelectedId] = useState(searchParams.get("proposal") || "");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    apiRequest("proposals").then(({ data }) => {
+      const openBids = data.filter((proposal) => proposal.status !== "rejected");
+      setProposals(openBids);
+      if (!searchParams.get("proposal") && openBids[0]) setSelectedId(String(openBids[0].id));
+    }).catch((requestError) => setError(requestError.message));
+  }, [searchParams]);
+  const proposal = proposals.find((item) => String(item.id) === String(selectedId)) || null;
+  async function confirmHire() {
+    if (!proposal) return;
+    setSaving(true); setError("");
+    try {
+      await apiRequest("proposals", { method: "PATCH", body: { id: proposal.id, status: "accepted" } });
+      nav(`/work/${proposal.projectSlug}/contract`);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
   return (
     <ClientShell active="/client/contracts">
       <div className="ws-head">
         <div>
           <p className="eyebrow">Proposal details / Contract review</p>
           <h1>Hire freelancer</h1>
-          <p className="lede">Review the terms both sides will see before starting the contract.</p>
+          <p className="lede">Accept a saved proposal to create the contract in the database.</p>
         </div>
       </div>
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
       <div className="brief-layout">
         <div className="stack">
           <article className="panel">
-            <h2>Shopify storefront redesign</h2>
-            <p className="hint">Omar Nasser · Samira Saleh, Cedar & Co.</p>
-            <div className="mile">
-              <strong>Scope and deliverables</strong>
-              <p>Update Shopify product and collection templates, test mobile checkout, and deliver a handoff guide. Maintenance after launch is out of scope.</p>
-            </div>
-            <div className="mile">
-              <strong>Timeline</strong>
-              <p className="hint">Jun 8–29 · 3 weeks · Fixed-price contract</p>
-            </div>
-          </article>
-          <article className="panel">
-            <h2>Agreed milestones</h2>
-            <Miles items={[
-              ["01 Audit & structure", "Jun 12 · Store audit and collection structure · $250"],
-              ["02 Theme build", "Jun 22 · Product and collection templates · $500"],
-              ["03 QA & handoff", "Jun 29 · Mobile checkout QA and handoff guide · $250"]
-            ]} />
+            <label className="field"><span>Proposal</span>
+              <select className="control" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+                <option value="">Select a proposal</option>
+                {proposals.map((item) => <option key={item.id} value={item.id}>{item.freelancerName} · {item.projectTitle}</option>)}
+              </select>
+            </label>
+            {proposal ? <>
+              <h2>{proposal.projectTitle}</h2>
+              <p className="hint">{proposal.freelancerName} · {proposal.status}</p>
+              <div className="mile"><strong>Cover letter</strong><p>{proposal.coverLetter}</p></div>
+              <div className="mile"><strong>Timeline</strong><p className="hint">{proposal.estimatedDays} days · ${Number(proposal.amount).toFixed(2)}</p></div>
+            </> : <p className="hint">No proposal is selected.</p>}
           </article>
         </div>
         <article className="panel">
           <h2>Review & confirm</h2>
           <p className="hint">Contract total</p>
-          <p className="total-row"><strong>$1,000</strong></p>
-          <p>Fund $250 for the first milestone now. Review work before releasing payment.</p>
-          <p className="hint">Visa ending in 4242</p>
-          <label className="field" style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
-            <input type="checkbox" defaultChecked /> <span>I have reviewed the scope, dates, and payment terms.</span>
-          </label>
-          <Link className="btn btn-primary" to="/states/hired">Confirm hire & fund $250</Link>
-          <Link className="btn btn-line" to="/client/proposals/omar">Back to proposal</Link>
+          <p className="total-row"><strong>{proposal ? `$${Number(proposal.amount).toFixed(2)}` : "—"}</strong></p>
+          <p>Accepting this proposal creates an active contract. Payment processing is not configured, so no charge is made.</p>
+          <button className="btn btn-primary" type="button" disabled={!proposal || saving} onClick={confirmHire}>{saving ? "Creating contract…" : "Confirm hire"}</button>
+          <Link className="btn btn-line" to={proposal ? `/client/proposals/${proposal.id}` : "/client/proposals"}>Back to proposal</Link>
         </article>
       </div>
     </ClientShell>
   );
 }
 
-const CONTRACTS = [
-  ["Active", "Shopify storefront redesign", "Omar Nasser · $1,000 fixed · Milestone 2 of 3", "Open workspace", "/work/shopify-redesign"],
-  ["Pending", "Arabic onboarding copy", "Lina Mansour · $350 proposed · Awaiting accepted terms", "Review terms", "/client/hire"],
-  ["Completed", "Product catalog clean-up", "Maya Haddad · $450 fixed · Completed May 28", "View contract", "/work/shopify-redesign/contract"],
-  ["Cancelled", "Spring promo landing page", "Rami Khalil · $500 estimate · Cancelled before kickoff May 15", "View history", "/client/projects"]
-];
-
 export function ClientContracts() {
   const [filter, setFilter] = useState("All");
-  const filters = [["All", "All contracts 4"], ["Active", "Active 1"], ["Pending", "Pending 1"], ["Completed", "Completed 1"], ["Cancelled", "Cancelled 1"]];
+  const [contracts, setContracts] = useState([]);
+  const [query, setQuery] = useState("");
+  useEffect(() => { apiRequest("contracts").then(({ data }) => setContracts(data)).catch(() => setContracts([])); }, []);
+  const filters = ["All", ...new Set(contracts.map((contract) => contract.status))];
+  const filteredContracts = contracts.filter((row) => (filter === "All" || row.status === filter) && `${row.projectTitle} ${row.freelancerName || row.clientName || ""}`.toLowerCase().includes(query.toLowerCase()));
   return (
     <ClientShell>
       <div className="ws-head">
@@ -961,38 +1007,37 @@ export function ClientContracts() {
         </div>
       </div>
       <div className="filter-pills">
-        {filters.map(([key, label]) => <button key={key} type="button" className={filter === key ? "on" : ""} onClick={() => setFilter(key)}>{label}</button>)}
+        {filters.map((key) => <button key={key} type="button" className={filter === key ? "on" : ""} onClick={() => setFilter(key)}>{key} ({key === "All" ? contracts.length : contracts.filter((item) => item.status === key).length})</button>)}
       </div>
       <div className="pair">
-        <label className="field"><span>Search contracts</span><input className="control" placeholder="Project title or freelancer" /></label>
+        <label className="field"><span>Search contracts</span><input className="control" placeholder="Project title or freelancer" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <label className="field"><span>Sort by</span>
           <select className="control" defaultValue="Latest activity"><option>Latest activity</option><option>Status</option><option>Amount</option></select>
         </label>
       </div>
       <article className="panel">
         <h2>Contracts</h2>
-        {CONTRACTS.filter((row) => filter === "All" || row[0] === filter).map((row) => (
-          <div className="review-row" key={row[1]}>
+        {filteredContracts.map((row) => (
+          <div className="review-row" key={row.id}>
             <div>
-              <strong>{row[0]} · {row[1]}</strong>
-              <p className="hint">{row[2]}</p>
+              <strong>{row.status} · {row.projectTitle}</strong>
+              <p className="hint">{row.freelancerName || row.clientName} · ${Number(row.amount).toFixed(2)} · Started {row.startedAt || "—"}</p>
             </div>
-            <Link className={row[0] === "Active" ? "btn btn-night" : "btn btn-line"} to={row[4]}>{row[3]}</Link>
+            <Link className={row.status === "active" ? "btn btn-night" : "btn btn-line"} to={`/work/${row.projectSlug}/contract`}>View contract</Link>
           </div>
         ))}
+        {filteredContracts.length === 0 ? <p className="hint">No contracts match this filter.</p> : null}
       </article>
     </ClientShell>
   );
 }
 
-const TX = [
-  ["Held", "Jun 14 · Theme build funding", "Shopify storefront redesign · $500 · Held"],
-  ["Released", "Jun 12 · Audit & structure", "Shopify storefront redesign · $250 · Released"],
-  ["Released", "May 28 · Catalog clean-up", "Product catalog clean-up · $450 · Released"]
-];
-
 export function ClientPayments() {
   const [filter, setFilter] = useState("All");
+  const [transactions, setTransactions] = useState([]);
+  useEffect(() => { apiRequest("payments").then(({ data }) => setTransactions(data)).catch(() => setTransactions([])); }, []);
+  const successfulPayments = transactions.filter((payment) => payment.status === "succeeded");
+  const pendingPayments = transactions.filter((payment) => payment.status === "pending");
   return (
     <ClientShell>
       <div className="ws-head">
@@ -1004,36 +1049,33 @@ export function ClientPayments() {
         <Link className="btn btn-primary" to="/settings/billing">Manage payment methods</Link>
       </div>
       <section className="stat-row cols-3">
-        <article className="stat"><p>Total spent</p><strong>$1,450</strong><span>Released payments</span></article>
-        <article className="stat"><p>Held for review</p><strong>$500</strong><span>Theme build · Shopify redesign</span></article>
-        <article className="stat"><p>Upcoming funding</p><strong>$250</strong><span>QA & handoff · Jun 29</span></article>
+        <article className="stat"><p>Total spent</p><strong>${successfulPayments.reduce((total, payment) => total + Number(payment.amount), 0).toFixed(2)}</strong><span>Successful payments recorded</span></article>
+        <article className="stat"><p>Pending</p><strong>${pendingPayments.reduce((total, payment) => total + Number(payment.amount), 0).toFixed(2)}</strong><span>Payment records awaiting completion</span></article>
+        <article className="stat"><p>Transactions</p><strong>{transactions.length}</strong><span>Recorded in your account</span></article>
       </section>
       <div className="brief-layout" style={{ marginTop: 14 }}>
         <article className="panel">
           <h2>Transaction history</h2>
           <div className="filter-pills">
-            {[["All", "All transactions"], ["Released", "Released"], ["Held", "Held"], ["Scheduled", "Scheduled"]].map(([key, label]) => (
+            {[["All", "All transactions"], ["succeeded", "Successful"], ["pending", "Pending"], ["failed", "Failed"], ["refunded", "Refunded"]].map(([key, label]) => (
               <button key={key} type="button" className={filter === key ? "on" : ""} onClick={() => setFilter(key)}>{label}</button>
             ))}
           </div>
-          {TX.filter((row) => filter === "All" || row[0] === filter).map((row) => (
-            <div className="review-row" key={row[1]}>
-              <div><strong>{row[1]}</strong><p className="hint">{row[2]}</p></div>
-              <Link className="btn btn-line" to="/client/invoices/jbx-2026-0184">Invoice</Link>
+          {transactions.filter((row) => filter === "All" || row.status === filter).map((row) => (
+            <div className="review-row" key={row.id}>
+              <div><strong>{row.milestoneTitle || row.projectTitle}</strong><p className="hint">{row.projectTitle} · {row.status} · {row.createdAt}</p></div>
+              <Link className="btn btn-line" to={`/client/invoices/${row.id}`}>Invoice</Link>
             </div>
           ))}
+          {transactions.length === 0 ? <p className="hint">No payment records exist. Payments are not processed until a provider is configured.</p> : null}
         </article>
         <aside className="stack">
           <article className="panel">
             <h2>Payment method</h2>
-            <p>Visa ending in 4242 · Default</p>
-            <Link className="btn btn-line" to="/settings/billing">Update method</Link>
+            <p>No saved payment methods</p>
+            <Link className="btn btn-line" to="/settings/payments">Manage payment methods</Link>
           </article>
-          <article className="panel">
-            <h2>Upcoming payment</h2>
-            <p>QA & handoff · $250 · Due Jun 29. Fund when the milestone is ready to start.</p>
-            <Link className="btn btn-line" to="/client/contracts">Review scheduled payment</Link>
-          </article>
+          <article className="panel"><h2>Payment processing</h2><p>No payment provider is configured, so JOBEX records do not represent real charges or transfers.</p></article>
         </aside>
       </div>
     </ClientShell>
@@ -1041,53 +1083,44 @@ export function ClientPayments() {
 }
 
 export function InvoiceDetails() {
+  const { id } = useParams();
+  const [payment, setPayment] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    apiRequest("payments", { params: { id } }).then(({ data }) => {
+      if (!data[0]) throw new Error("Payment record not found.");
+      setPayment(data[0]);
+    }).catch((requestError) => setError(requestError.message));
+  }, [id]);
   return (
     <ClientShell active="/client/payments">
       <div className="ws-head">
         <div>
           <p className="eyebrow">Client payments / Invoice details</p>
-          <h1>Invoice details</h1>
-          <p className="lede">Invoice JBX-2026-0184 · Issued Jun 12, 2026</p>
+          <h1>Payment receipt</h1>
+          <p className="lede">Payment record #{id}{payment ? ` · ${payment.createdAt}` : ""}</p>
         </div>
-        <button className="btn btn-primary" type="button">Download invoice</button>
+        <button className="btn btn-primary" type="button" onClick={() => window.print()} disabled={!payment}>Print / save receipt</button>
       </div>
-      <div className="brief-layout">
+      {error ? <p className="field-error" role="alert">{error}</p> : null}
+      {payment ? <div className="brief-layout">
         <article className="panel">
-          <h2>Invoice JBX-2026-0184</h2>
-          <p className="ok pill-ok">Paid · Jun 12</p>
+          <h2>Payment receipt #{payment.id}</h2>
+          <p className={payment.status === "succeeded" ? "ok pill-ok" : "pill"}>{payment.status}</p>
           <div className="bill">
-            <div>
-              <p className="eyebrow">Billed to</p>
-              <strong>Samira Saleh</strong>
-              <p>Cedar & Co.</p>
-              <p className="hint">samira@cedar.example</p>
-            </div>
-            <div>
-              <p className="eyebrow">Freelancer</p>
-              <strong>Omar Nasser</strong>
-              <p className="hint">Full-stack developer</p>
-            </div>
+            <div><p className="eyebrow">Billed to</p><strong>{payment.clientName}</strong><p className="hint">{payment.clientEmail}</p></div>
+            <div><p className="eyebrow">Freelancer</p><strong>{payment.freelancerName}</strong></div>
           </div>
-          <div className="mile">
-            <strong>Audit & structure</strong>
-            <p className="hint">Shopify storefront redesign · Milestone 01 · Approved Jun 12</p>
-          </div>
-          <div className="total-row">
-            <span>TOTAL PAID</span>
-            <strong>$250 USD</strong>
-          </div>
+          <div className="mile"><strong>{payment.milestoneTitle || payment.projectTitle}</strong><p className="hint">{payment.projectTitle} · {payment.createdAt}</p></div>
+          <div className="total-row"><span>AMOUNT · {payment.status.toUpperCase()}</span><strong>{payment.amount.toFixed(2)} {payment.currency}</strong></div>
         </article>
         <article className="panel">
           <h2>Transaction details</h2>
-          <p className="eyebrow">Transaction ID</p>
-          <p>TXN-0612-042</p>
-          <p className="eyebrow">Payment method</p>
-          <p>Visa ending in 4242</p>
-          <p className="eyebrow">Contract reference</p>
-          <p>JBX-C104 · Shopify storefront redesign</p>
+          <p className="eyebrow">Database payment ID</p><p>{payment.id}</p>
+          <p className="eyebrow">Provider reference</p><p>{payment.providerReference || "Not provided"}</p>
           <Link className="btn btn-line" to="/client/payments">View client payments</Link>
         </article>
-      </div>
+      </div> : null}
     </ClientShell>
   );
 }
