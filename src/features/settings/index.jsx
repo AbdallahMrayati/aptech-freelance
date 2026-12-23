@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { apiRequest } from "../../api";
-import { Logo, useJobex } from "../../shared/ui";
+import { Logo, SignOutButton, useJobex } from "../../shared/ui";
 
 const NAV = [
   ["/settings", "Account"],
@@ -14,7 +14,7 @@ const NAV = [
 ];
 
 export function SettingsShell({ children, active }) {
-  const { user, signOut } = useJobex();
+  const { user } = useJobex();
   const [workspaceSlug, setWorkspaceSlug] = useState("");
   useEffect(() => {
     if (!user) return;
@@ -30,7 +30,7 @@ export function SettingsShell({ children, active }) {
           <Link to={workspaceSlug ? `/work/${workspaceSlug}/messages` : back}>Messages</Link>
           <Link to="/notifications">Notifications</Link>
           <span className="who"><i className="who-icon" />{person}</span>
-          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
+          {user ? <SignOutButton /> : null}
         </div>
       </header>
       <aside className="ws-side set-side">
@@ -41,7 +41,7 @@ export function SettingsShell({ children, active }) {
           ))}
         </nav>
         <Link className="back-link" to={back}>← Back to workspace</Link>
-        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
+        {user ? <SignOutButton tone="light" block /> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>
@@ -183,7 +183,7 @@ export function PublicProfileSettings() {
 }
 
 export function SecuritySettings() {
-  const { signIn, signOut } = useJobex();
+  const { signIn } = useJobex();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
@@ -224,7 +224,7 @@ export function SecuritySettings() {
           <article className="panel">
             <h2>Active sessions</h2>
             <p className="hint">Sign out of this device when you finish using JOBEX.</p>
-            <button className="btn btn-night" type="button" onClick={signOut}>Sign out of this session</button>
+            <SignOutButton tone="light">Sign out of this session</SignOutButton>
           </article>
         </div>
         <div className="brief-side">

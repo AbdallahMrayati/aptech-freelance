@@ -103,8 +103,26 @@ export function Logo({ stacked = false }) {
   );
 }
 
+export function SignOutButton({ tone = "dark", block = false, children = "Sign out" }) {
+  const { signOut } = useJobex();
+  return (
+    <button
+      className={`btn-logout btn-logout-${tone}${block ? " btn-logout-block" : ""}`}
+      type="button"
+      onClick={signOut}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10 7V5a2 2 0 0 1 2-2h7v18h-7a2 2 0 0 1-2-2v-2" />
+        <path d="M15 12H3" />
+        <path d="m6 9-3 3 3 3" />
+      </svg>
+      {children}
+    </button>
+  );
+}
+
 export function PublicHeader() {
-  const { user, signOut } = useJobex();
+  const { user } = useJobex();
   return (
     <header className="site-header">
       <div className="wrap">
@@ -117,7 +135,7 @@ export function PublicHeader() {
         <div className="header-actions">
           <NavLink className="header-link" to="/search">Search</NavLink>
           {user ? <NavLink className="header-link" to={user.role === "freelancer" ? "/freelancer" : "/client"}>{user.name}</NavLink> : <NavLink className="header-link" to="/sign-in">Sign in</NavLink>}
-          {user ? <button className="header-link" type="button" onClick={signOut}>Sign out</button> : null}
+          {user ? <SignOutButton /> : null}
           <NavLink className="btn btn-primary" to="/client/post">Post a project</NavLink>
         </div>
       </div>
@@ -217,7 +235,7 @@ const freelancerNav = [
 ];
 
 export function Workspace({ role = "client", title, lead, children }) {
-  const { user, signOut } = useJobex();
+  const { user } = useJobex();
   const items = role === "freelancer" ? freelancerNav : clientNav;
   return (
     <div className="app-shell">
@@ -230,7 +248,7 @@ export function Workspace({ role = "client", title, lead, children }) {
         </nav>
         <div style={{ marginTop: "auto" }} className="stack">
           <span className="small">{user ? user.name : "Guest workspace"}</span>
-          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : <Link to="/sign-in">Sign in</Link>}
+          {user ? <SignOutButton tone="dark" block /> : <Link to="/sign-in">Sign in</Link>}
         </div>
       </aside>
       <div className="app-main">

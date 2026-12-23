@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiRequest } from "../../api";
-import { Logo, useJobex } from "../../shared/ui";
+import { Logo, SignOutButton, useJobex } from "../../shared/ui";
 
 export function ClientShell({ children, active }) {
-  const { user, signOut } = useJobex();
+  const { user } = useJobex();
   const [unread, setUnread] = useState(0);
   const [workspaceSlug, setWorkspaceSlug] = useState("");
   useEffect(() => {
@@ -36,7 +36,7 @@ export function ClientShell({ children, active }) {
           <Link to={workspaceSlug ? `${workspacePath}/messages` : "/client/contracts"}>Messages</Link>
           <Link to="/notifications">Notifications {unread ? <b>{unread}</b> : null}</Link>
           <span className="who"><i>{initials}</i> {displayName}</span>
-          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
+          {user ? <SignOutButton /> : null}
         </div>
       </header>
       <aside className="ws-side">
@@ -46,7 +46,7 @@ export function ClientShell({ children, active }) {
             <NavLink key={to} to={to} end={to === "/client"} className={({ isActive }) => (active ? (to === active ? "active" : "") : isActive ? "active" : "")}>{label}</NavLink>
           ))}
         </nav>
-        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
+        {user ? <SignOutButton tone="light" block /> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>

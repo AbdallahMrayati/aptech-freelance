@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useParams } from "react-router-dom";
 import { apiRequest } from "../../api";
-import { Logo, useJobex } from "../../shared/ui";
+import { Logo, SignOutButton, useJobex } from "../../shared/ui";
 
 const NAV = [
   ["", "Overview", "overview"],
@@ -37,7 +37,7 @@ function Ico({ name }) {
 
 export function ProjectShell({ children, active, role = "client" }) {
   const { id } = useParams();
-  const { user, signOut } = useJobex();
+  const { user } = useJobex();
   const effectiveRole = user?.role || role;
   const person = user?.name || "Account";
   const back = effectiveRole === "freelancer" ? ["/freelancer", "Freelancer workspace"] : ["/client", "Client workspace"];
@@ -53,7 +53,7 @@ export function ProjectShell({ children, active, role = "client" }) {
           <Link to={`${projectPath}/messages`}><Ico name="messages" /> Messages</Link>
           <Link to="/notifications"><Ico name="notifications" /> Notifications</Link>
           <span className="who"><i className="who-icon"><Ico name="person" /></i> {person}</span>
-          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
+          {user ? <SignOutButton /> : null}
         </div>
       </header>
       <aside className="ws-side">
@@ -68,7 +68,7 @@ export function ProjectShell({ children, active, role = "client" }) {
         </nav>
         <Link className="back-link" to={back[0]}><Ico name="back" /> {back[1]}</Link>
         <NavLink to="/settings" className="settings-link"><Ico name="settings" /> Settings</NavLink>
-        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
+        {user ? <SignOutButton tone="light" block /> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>

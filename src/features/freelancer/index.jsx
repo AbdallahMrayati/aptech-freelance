@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiRequest } from "../../api";
-import { Logo, useJobex } from "../../shared/ui";
+import { Logo, SignOutButton, useJobex } from "../../shared/ui";
 
 const WORK = [
   ["/freelancer", "Dashboard"],
@@ -13,7 +13,7 @@ const WORK = [
   ["/freelancer/earnings", "Earnings"]
 ];
 export function FreelancerShell({ children, active }) {
-  const { user, signOut } = useJobex();
+  const { user } = useJobex();
   const [workspaceSlug, setWorkspaceSlug] = useState("");
   useEffect(() => {
     if (!user) return;
@@ -36,7 +36,7 @@ export function FreelancerShell({ children, active }) {
           <Link to={workspaceSlug ? `/work/${workspaceSlug}/messages` : "/freelancer/contracts"}>Messages</Link>
           <Link to="/notifications">Notifications</Link>
           <span className="who"><i>{displayName.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</i> {displayName}</span>
-          {user ? <button className="linky" type="button" onClick={signOut}>Sign out</button> : null}
+          {user ? <SignOutButton /> : null}
         </div>
       </header>
       <aside className="ws-side">
@@ -44,7 +44,7 @@ export function FreelancerShell({ children, active }) {
         <nav>{WORK.map(([to, label]) => item(to, label))}</nav>
         <p className="eyebrow" style={{ marginTop: 16 }}>Account</p>
         <nav>{account.map(([to, label]) => item(to, label))}</nav>
-        {user ? <button className="back-link" type="button" onClick={signOut}>Sign out</button> : null}
+        {user ? <SignOutButton tone="light" block /> : null}
       </aside>
       <main className="ws-main">{children}</main>
     </div>
